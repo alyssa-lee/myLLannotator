@@ -1,7 +1,95 @@
 import argparse
+import csv
+import hashlib
+import json
+import math
+import os
+import platform
+import resource
+import sys
+import time
+import urllib.request
+from datetime import datetime, timezone
+from importlib.metadata import PackageNotFoundError, version
+
 import ollama
 from tqdm import tqdm
-import csv
+
+NO_ANNOTATION = "NoAnnotation"
+
+
+def _pkg_version(name):
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        return None
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _peak_rss_mb():
+    """Peak resident memory of THIS python process (not the Ollama server), in MB."""
+    rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    # macOS reports bytes, Linux reports kilobytes.
+    return rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024
+
+
+def _ollama_server_version():
+    """Ask the Ollama server for its version. Returns None if unreachable."""
+    host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+    if "://" not in host:
+        host = "http://" + host
+    try:
+        with urllib.request.urlopen(host.rstrip("/") + "/api/version", timeout=5) as r:
+            return json.loads(r.read().decode()).get("version")
+    except Exception:
+        return None
+
+
+def _model_info(model_name):
+    """Best-effort record of the local model's digest, size and quantization."""
+    info = {"requested_name": model_name}
+    try:
+        for m in ollama.list().models:
+            if m.model == model_name or m.model == model_name + ":latest":
+                info["resolved_name"] = m.model
+                info["digest"] = m.digest
+                info["size_bytes"] = m.size
+                if m.details:
+                    info["family"] = m.details.family
+                    info["parameter_size"] = m.details.parameter_size
+                    info["quantization_level"] = m.details.quantization_level
+                break
+    except Exception as e:
+        info["error"] = str(e)
+    return info
+
+
+def _loaded_model_memory(model_name):
+    """Memory the Ollama server is using for the loaded model (from `ollama ps`)."""
+    try:
+        for m in ollama.ps().models:
+            if m.model == model_name or m.model == model_name + ":latest":
+                return {"size_bytes": m.size, "size_vram_bytes": m.size_vram}
+    except Exception:
+        pass
+    return None
+
+
+def _sequence_confidence(response):
+    """Probability the model assigned to the full text it generated, i.e.
+    exp(sum of the token log-probabilities). Returns None if unavailable."""
+    lp = getattr(response, "logprobs", None)
+    if not lp:
+        return None
+    return math.exp(sum(t.logprob for t in lp))
+
 
 def annotate_samples(args):
     if args.debug:
@@ -37,44 +125,137 @@ def annotate_samples(args):
     if args.debug and nrow > 5:
         nrow = 5
 
-    annotations = ["NoAnnotation" for i in range(nrow)]
+    ## Generation options. Only options the user set are sent, so that
+    ## Ollama's defaults apply otherwise (and are recorded as "default").
+    base_options = {}
+    if args.temperature is not None:
+        base_options["temperature"] = args.temperature
+    if args.top_p is not None:
+        base_options["top_p"] = args.top_p
+    if args.num_ctx is not None:
+        base_options["num_ctx"] = args.num_ctx
 
-    with open(args.output_csv, "w") as f:
-        f.write(','.join([*header, "Annotation"]) + '\n')
+    chat_kwargs = {}
+    if args.structured:
+        ## Constrain decoding to exactly one of the valid categories.
+        chat_kwargs["format"] = {"type": "string", "enum": categories}
+    if args.logprobs:
+        chat_kwargs["logprobs"] = True
+
+    out_header = [*header, "Annotation", "Attempts", "Status"]
+    if args.logprobs:
+        out_header.append("Confidence")
+
+    start_time = datetime.now(timezone.utc)
+    t0 = time.perf_counter()
+    n_ok = 0
+    total_attempts = 0
+    server_memory = None
+
+    with open(args.output_csv, "w", newline='') as f:
+        csv.writer(f).writerow(out_header)
 
     for i in tqdm(range(nrow)):
-        cur_row_annotated = False
-
         row_values = data[i]
+        annotation = NO_ANNOTATION
+        confidence = None
         tries = 0
+        cur_row_annotated = False
+        user_prompt = per_sample_prompt.format(*row_values, categories=categories_str)
 
-        ## retry until the model does it right
+        ## retry until the model does it right, up to max_tries.
         while not cur_row_annotated and tries < args.max_tries:
+            options = dict(base_options)
+            if args.seed is not None:
+                ## Vary the seed between retries: retrying with an identical
+                ## seed and prompt would just reproduce the same invalid answer.
+                options["seed"] = args.seed + tries
+
             LLMresponse = ollama.chat(
                 model=args.model_name,
                 messages=[
                     {"role": "user" if args.disable_system_role else "system", "content": system_prompt},
-                    {"role": "user", "content": per_sample_prompt.format(*row_values, categories=categories_str)},
-                ]
+                    {"role": "user", "content": user_prompt},
+                ],
+                options=options or None,
+                **chat_kwargs,
             )
-                
-            ## check if the LLM annotation matches one of the given categories for annotation.
-            if LLMresponse.message.content.strip() in categories:
-                annotations[i] = LLMresponse.message.content.strip()
-                cur_row_annotated = True
+            tries += 1
 
-            tries = tries + 1
+            ## check if the LLM annotation matches one of the given categories for annotation.
+            answer = LLMresponse.message.content.strip()
+            if answer in categories:
+                annotation = answer
+                confidence = _sequence_confidence(LLMresponse)
+                cur_row_annotated = True
 
             if args.debug:
                 print("Prompt: ")
-                print(per_sample_prompt.format(*row_values, categories=categories_str))
+                print(user_prompt)
                 print("Response: ")
                 print(LLMresponse.message.content)
                 print("Tries: ")
                 print(tries)
 
-        with open(args.output_csv, "a") as f:
-            f.write(','.join([*row_values, annotations[i]]) + '\n')
+        if server_memory is None:
+            server_memory = _loaded_model_memory(args.model_name)
+
+        total_attempts += tries
+        n_ok += cur_row_annotated
+        out_row = [*row_values, annotation, tries, "ok" if cur_row_annotated else "invalid"]
+        if args.logprobs:
+            out_row.append("" if confidence is None else f"{confidence:.6g}")
+        with open(args.output_csv, "a", newline='') as f:
+            csv.writer(f).writerow(out_row)
+
+    elapsed = time.perf_counter() - t0
+
+    if not args.no_run_metadata:
+        meta_path = args.run_metadata or args.output_csv + ".run.json"
+        metadata = {
+            "myllannotator_version": _pkg_version("myllannotator"),
+            "start_time_utc": start_time.isoformat(),
+            "end_time_utc": datetime.now(timezone.utc).isoformat(),
+            "argv": sys.argv,
+            "model": _model_info(args.model_name),
+            "ollama_server_version": _ollama_server_version(),
+            "ollama_python_version": _pkg_version("ollama"),
+            "python_version": platform.python_version(),
+            "platform": platform.platform(),
+            "machine": platform.machine(),
+            "generation": {
+                "seed": args.seed,
+                "seed_note": "retry k of a row uses seed + k; null means unseeded (non-deterministic)",
+                "options_sent": base_options,
+                "options_note": "options not listed use the Ollama/model defaults",
+                "structured_output": args.structured,
+                "logprobs": args.logprobs,
+                "max_tries": args.max_tries,
+                "disable_system_role": args.disable_system_role,
+            },
+            "files_sha256": {
+                "valid_categories": _sha256(args.valid_categories),
+                "system_prompt": _sha256(args.system_prompt),
+                "per_sample_prompt": _sha256(args.per_sample_prompt),
+                "input_csv": _sha256(args.input_csv),
+            },
+            "results": {
+                "n_rows": nrow,
+                "n_valid": n_ok,
+                "n_invalid": nrow - n_ok,
+                "total_attempts": total_attempts,
+                "mean_attempts": total_attempts / nrow if nrow else None,
+                "wall_seconds": elapsed,
+                "rows_per_second": nrow / elapsed if elapsed else None,
+                "python_process_peak_rss_mb": _peak_rss_mb(),
+                "ollama_server_loaded_model_memory": server_memory,
+            },
+        }
+        with open(meta_path, "w") as f:
+            json.dump(metadata, f, indent=2)
+            f.write("\n")
+        if not args.silent:
+            print(f"Run metadata written to {meta_path}")
 
     return
 
@@ -107,7 +288,7 @@ def main():
         help=".csv file for output data"
     )
 
-    
+
     parser.add_argument(
         "--model-name",
         type=str,
@@ -119,6 +300,51 @@ def main():
         type=int,
         help="maximum number of attempts per sample if the LLM response is invalid, default is 5",
         default=5
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        help="random seed for sampling. Retry k of a sample uses seed+k. Default: unseeded (non-deterministic)",
+        default=None
+    )
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        help="sampling temperature. Default: the model's default",
+        default=None
+    )
+    parser.add_argument(
+        "--top-p",
+        type=float,
+        help="top-p (nucleus) sampling. Default: the model's default",
+        default=None
+    )
+    parser.add_argument(
+        "--num-ctx",
+        type=int,
+        help="context window size in tokens. Default: Ollama's default",
+        default=None
+    )
+    parser.add_argument(
+        "--structured",
+        action="store_true",
+        help="use Ollama structured outputs to constrain the response to one of the valid categories"
+    )
+    parser.add_argument(
+        "--logprobs",
+        action="store_true",
+        help="request token log-probabilities and add a Confidence column: the probability the model assigned to its full answer"
+    )
+    parser.add_argument(
+        "--run-metadata",
+        type=str,
+        help="path for the run metadata JSON file, default is <output_csv>.run.json",
+        default=None
+    )
+    parser.add_argument(
+        "--no-run-metadata",
+        action="store_true",
+        help="do not write the run metadata JSON file"
     )
     parser.add_argument(
         "--silent",

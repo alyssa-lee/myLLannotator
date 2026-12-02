@@ -160,14 +160,14 @@ GCF_900636445.1_41965_G01,NA,Oral Cavity
 ### output_csv (.csv)
 Path to the output file, which will be created as the program runs.
 
-The format of the output file will be the same as the input file, with one additional column for the annotation.
+The output file has the same columns as the input file, followed by `Annotation`, `Attempts` and `Status` (and `Confidence` with `--logprobs`).
 
 Example:
 ```
 Annotation_Accession,host,isolation_source,Annotation
-GCF_019552145.1_ASM1955214v1,chicken,Epidemic materials,Livestock
-GCF_001635975.1_ASM163597v1,Homo sapiens,NA,Humans
-GCF_900636445.1_41965_G01,NA,Oral Cavity,Humans
+GCF_019552145.1_ASM1955214v1,chicken,Epidemic materials,Livestock,1,ok
+GCF_001635975.1_ASM163597v1,Homo sapiens,NA,Humans,1,ok
+GCF_900636445.1_41965_G01,NA,Oral Cavity,Humans,1,ok
 ```
 
 ## Optional arguments and using other models
@@ -180,6 +180,20 @@ options:
   --max-tries MAX_TRIES
                         maximum number of attempts per sample if the LLM
                         response is invalid, default is 5
+  --seed SEED           random seed for sampling. Retry k of a sample uses
+                        seed+k. Default: unseeded (non-deterministic)
+  --temperature TEMPERATURE
+                        sampling temperature. Default: the model's default
+  --top-p TOP_P         top-p (nucleus) sampling. Default: the model's default
+  --num-ctx NUM_CTX     context window size in tokens. Default: Ollama's default
+  --structured          use Ollama structured outputs to constrain the response
+                        to one of the valid categories
+  --logprobs            request token log-probabilities and add a Confidence
+                        column: the probability the model assigned to its
+                        full answer
+  --run-metadata PATH   path for the run metadata JSON file, default is
+                        <output_csv>.run.json
+  --no-run-metadata     do not write the run metadata JSON file
   --silent              if enabled, do not print usual prompt output
   --debug               if enabled, print debug output, and only annotate the
                         first 5 samples
@@ -188,6 +202,13 @@ options:
                         prompt come from the user. Set this option when using
                         LLMs that do not have a system role.
 ```
+
+### Extra output columns and run metadata
+Besides `Annotation`, the output CSV has an `Attempts` column (how many queries the sample needed) and a `Status` column (`ok`, or `invalid` if no valid answer was obtained within `--max-tries`, in which case `Annotation` is `NoAnnotation`). With `--logprobs` there is also a `Confidence` column. Note that a model answer of `NA` (a valid category) is distinct from `NoAnnotation` (no valid answer).
+
+Each run also writes `<output_csv>.run.json`, recording the model tag and digest, quantization, Ollama server and Python package versions, generation options and seed, SHA-256 hashes of the prompt and input files, timing, attempts, and memory use (peak memory of the Python process, and of the loaded model as reported by the Ollama server when available).
+
+For repeatable runs, set `--seed` (and optionally `--temperature 0`). Results can still differ across hardware, Ollama versions, and model versions, so keep the run metadata file with your results.
 
 We have only extensively tested the code with `llama3.2:latest`. Many other models are available at https://ollama.com/search of varying size, speed, and accuracy. Cloud models may not work due to limits on the number of queries.
 

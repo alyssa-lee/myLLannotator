@@ -1,0 +1,19 @@
+# myLLannotator config: valid categories plus the system and per-sample prompts.
+#
+# categories: every value must be a quoted string (so that YAML does not turn
+#   values like "NA", "No", or "Y" into booleans/null).
+# system_prompt / per_sample_prompt: use {categories} to insert the list of
+#   categories. In per_sample_prompt, {0}, {1}, ... insert the value of input
+#   CSV column 0, 1, ...
+#
+# Input: data/lifestyle-annotation-input.csv (made by paper/make_lifestyle_input.py),
+# whose columns are Annotation_Accession (0), host (1), isolation_source (2),
+# Organism (3).
+
+categories: ["Endosymbiont", "Commensal", "Environmental", "Pathogen", "NA"]
+
+system_prompt: |
+  You are an annotation tool for labeling microbial samples, given the host and isolation source metadata reported for each sample. Label the sample as one of the following categories: {categories} by following these criteria. Samples from blood, organs, diseased sites, or a disease should be labeled 'Pathogen'. Samples from normal or healthy plant or animal or human body sites should be labeled 'Commensal'. Samples from the environment should be labeled 'Environmental'. Samples that are obligate endosymbionts, based on isolation from their obligate plant or animal host and isolation source should be labeled 'Endosymbiont'. Samples that lack enough information in the host and isolation source metadata provided or have missing or incomplete information in these fields should be labeled 'NA'. Give a strictly one-word response that exactly matches one of these categories, omitting punctuation marks.
+
+per_sample_prompt: |
+  Consider a microbial sample from the host "{1}" and the isolation source "{2}". Label the sample as one of the following categories: {categories}. Give a strictly one-word response without punctuation marks.

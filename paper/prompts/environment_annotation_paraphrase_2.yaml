@@ -1,0 +1,40 @@
+# myLLannotator config: valid categories plus the system and per-sample prompts.
+#
+# categories: every value must be a quoted string (so that YAML does not turn
+#   values like "NA", "No", or "Y" into booleans/null).
+# system_prompt / per_sample_prompt: use {categories} to insert the list of
+#   categories. In per_sample_prompt, {0}, {1}, ... insert the value of input
+#   CSV column 0, 1, ...
+#
+# Paraphrase 2 of environment_annotation_main_prompt.yaml, for testing how
+# sensitive the annotations are to the wording and format of the prompt. The
+# categories, their order and the rules (in the same order) are the same as in
+# the main prompt, but the system prompt is restructured as a task statement
+# plus a list of definitions, and the per-sample prompt is a terse field list.
+#
+# Input: data/gbk-annotation-table.csv, whose columns are
+# Annotation_Accession (0), host (1), isolation_source (2).
+
+categories: ["Agriculture", "Animals", "Food", "Freshwater", "Anthropogenic", "Humans", "Livestock", "Marine", "Plants", "Sediment", "Soil", "Terrestrial", "NA"]
+
+system_prompt: |
+  Task: assign an environment category to a microbial sample, based on the host and isolation source metadata reported for its genome.
+  Allowed categories: {categories}.
+  Definitions:
+  - Humans: the sample is from a human body.
+  - Livestock: the sample is from a domesticated or farmed animal.
+  - Food: the sample is from food.
+  - Freshwater: the sample is from freshwater.
+  - Anthropogenic: the sample is from a human-impacted environment or an anthropogenic source.
+  - Marine: the sample is from the ocean, including the deep ocean.
+  - Sediment: the sample is from an anoxic sediment, including aquatic sediments.
+  - Agriculture: the sample is from a domesticated plant or crop.
+  - Soil: the sample is from soil, including farm soil.
+  - Terrestrial: the sample is from an extreme terrestrial environment (extreme temperature, pH, or salinity).
+  - Plants: the sample is from a wild or non-domesticated plant.
+  - Animals: the sample is from a wild or non-domesticated animal, including invertebrates, or from a protist or fungus (even though these are not strictly animals).
+  - NA: the host and isolation source metadata are missing, incomplete, or not informative enough.
+  Output: exactly one category name, as a single word, with no punctuation.
+
+per_sample_prompt: |
+  Host: "{1}". Isolation source: "{2}". Category ({categories}):

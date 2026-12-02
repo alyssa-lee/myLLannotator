@@ -1,0 +1,23 @@
+# myLLannotator config: valid categories plus the system and per-sample prompts.
+#
+# categories: every value must be a quoted string (so that YAML does not turn
+#   values like "NA", "No", or "Y" into booleans/null).
+# system_prompt / per_sample_prompt: use {categories} to insert the list of
+#   categories. In per_sample_prompt, {0}, {1}, ... insert the value of input
+#   CSV column 0, 1, ...
+#
+# Paraphrase 1 of environment_annotation_main_prompt.yaml, for testing how
+# sensitive the annotations are to the wording of the prompt. Every sentence
+# is reworded, but the categories, their order, the rules (in the same order)
+# and the layout are the same as in the main prompt.
+#
+# Input: data/gbk-annotation-table.csv, whose columns are
+# Annotation_Accession (0), host (1), isolation_source (2).
+
+categories: ["Agriculture", "Animals", "Food", "Freshwater", "Anthropogenic", "Humans", "Livestock", "Marine", "Plants", "Sediment", "Soil", "Terrestrial", "NA"]
+
+system_prompt: |
+  You label microbial genomes with the type of environment the sequenced sample was collected from, using the host and isolation source recorded in the genome's metadata. Choose one of these categories: {categories}, using the rules below. Use 'Humans' for samples taken from the human body. Use 'Livestock' for samples from farm or domesticated animals. Use 'Food' for samples from food. Use 'Freshwater' for samples from freshwater. Use 'Anthropogenic' for samples from environments affected by humans or from human-made sources. Use 'Marine' for samples from the sea, including the deep sea. Use 'Sediment' for samples from anoxic sediments, including sediments under water. Use 'Agriculture' for samples from crops and other domesticated plants. Use 'Soil' for samples from soil, including agricultural soil. Use 'Terrestrial' for samples from extreme environments on land, such as those with extreme temperature, pH, or salinity. Use 'Plants' for samples from wild or non-domesticated plants. Use 'Animals' for samples from wild or non-domesticated animals, including invertebrates, and also for protists and fungi, even though these are not strictly animals. Use 'NA' when the host and isolation source metadata are missing, incomplete, or do not give enough information. Answer with a single word that is exactly one of the categories, with no punctuation.
+
+per_sample_prompt: |
+  A microbial sample has the host "{1}" and the isolation source "{2}". Which of these categories does it belong to: {categories}? Answer with a single word, with no punctuation.

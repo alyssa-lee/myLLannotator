@@ -7,9 +7,11 @@ Usage:
     python paper/evaluate.py REFERENCE.csv RUN1.csv [RUN2.csv ...] [--out-dir DIR]
 
 Example (rules-based labels from Maddamsetti et al. 2024 as the reference):
-    python paper/evaluate.py data/gbk-annotation-table-annotated.csv \\
-        results/llama3.2_3b_seed1.csv results/llama3.2_3b_seed2.csv results/llama3.2_3b_seed3.csv \\
+    python paper/evaluate.py data/maddamsetti2024-reference-labels.csv \\
+        results/llama3.2_3b_temp0_seed1_rep1.csv results/llama3.2_3b_temp0_seed1_rep2.csv \\
         --out-dir results/evaluation
+
+(data/maddamsetti2024-reference-labels.csv is made by paper/make_reference_labels.py.)
 
 For each run, it reports agreement with the reference (accuracy with a 95% CI,
 Cohen's kappa, per-class TP/FP/FN/TN, precision, recall and F1, NA handling,

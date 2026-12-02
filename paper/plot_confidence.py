@@ -8,7 +8,7 @@ Usage:
     python paper/plot_confidence.py REFERENCE.csv RUN1.csv [RUN2.csv ...] [--out-dir DIR]
 
 Example (default and structured runs, one figure each):
-    python paper/plot_confidence.py data/gbk-annotation-table-annotated.csv \\
+    python paper/plot_confidence.py data/maddamsetti2024-reference-labels.csv \\
         results/llama3.2_3b_seed1.csv results/llama3.2_3b_structured_seed1.csv \\
         --out-dir results/figures --reference-name "rules-based labels"
 

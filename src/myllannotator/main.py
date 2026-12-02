@@ -18,6 +18,12 @@ from tqdm import tqdm
 
 NO_ANNOTATION = "NoAnnotation"
 
+## With --structured, the answer is constrained to a JSON object {"label": <category>}.
+## The model is told to answer in that form, so the JSON syntax it is forced to
+## write is what it was asked for, rather than an unexpected leading quote mark
+## (which, with a bare JSON string, was found to change which category it picked).
+STRUCTURED_INSTRUCTION = ' Respond in JSON as {"label": "<category>"}.'
+
 
 def _pkg_version(name):
     try:
@@ -83,13 +89,40 @@ def _loaded_model_memory(model_name):
     return None
 
 
-def _sequence_confidence(response):
-    """Probability the model assigned to the full text it generated, i.e.
-    exp(sum of the token log-probabilities). Returns None if unavailable."""
+def _span_confidence(response, start=None, end=None):
+    """Probability the model assigned to the generated text between character
+    offsets start and end, i.e. exp(sum of the log-probabilities of the tokens
+    overlapping that span). With no span, uses the whole response.
+    Returns None if log-probabilities are unavailable or don't line up with the text."""
     lp = getattr(response, "logprobs", None)
     if not lp:
         return None
-    return math.exp(sum(t.logprob for t in lp))
+    if start is None:
+        return math.exp(sum(t.logprob for t in lp))
+    if "".join(t.token for t in lp) != response.message.content:
+        return None
+    total, pos = 0.0, 0
+    for t in lp:
+        tok_start, pos = pos, pos + len(t.token)
+        if tok_start < end and pos > start:
+            total += t.logprob
+    return math.exp(total)
+
+
+def _parse_structured(content):
+    """Return (label, start, end) from a {"label": ...} JSON response, where
+    start/end are the character offsets of the label value. label is "" if invalid."""
+    try:
+        obj = json.loads(content)
+    except json.JSONDecodeError:
+        return "", None, None
+    label = obj.get("label") if isinstance(obj, dict) else None
+    if not isinstance(label, str):
+        return "", None, None
+    start = content.rfind('"' + label + '"')
+    if start < 0:
+        return label, None, None
+    return label, start + 1, start + 1 + len(label)
 
 
 def load_config(path):
@@ -132,6 +165,8 @@ def annotate_samples(args):
 
     system_prompt = config["system_prompt"].strip().format(categories=categories_str)
     per_sample_prompt = config["per_sample_prompt"].strip()
+    if args.structured:
+        per_sample_prompt += STRUCTURED_INSTRUCTION.replace("{", "{{").replace("}", "}}")
 
     if not args.silent:
         print("System prompt:")
@@ -158,8 +193,12 @@ def annotate_samples(args):
 
     chat_kwargs = {}
     if args.structured:
-        ## Constrain decoding to exactly one of the valid categories.
-        chat_kwargs["format"] = {"type": "string", "enum": categories}
+        ## Constrain decoding to {"label": <one of the valid categories>}.
+        chat_kwargs["format"] = {
+            "type": "object",
+            "properties": {"label": {"type": "string", "enum": categories}},
+            "required": ["label"],
+        }
     if args.logprobs:
         chat_kwargs["logprobs"] = True
 
@@ -204,10 +243,16 @@ def annotate_samples(args):
             tries += 1
 
             ## check if the LLM annotation matches one of the given categories for annotation.
-            answer = LLMresponse.message.content.strip()
+            if args.structured:
+                ## e.g. '{"label": "Humans"}'; confidence covers only the label's tokens.
+                answer, span_start, span_end = _parse_structured(LLMresponse.message.content)
+            else:
+                answer, span_start, span_end = LLMresponse.message.content.strip(), None, None
             if answer in categories:
                 annotation = answer
-                confidence = _sequence_confidence(LLMresponse)
+                if args.logprobs:
+                    confidence = _span_confidence(LLMresponse, span_start, span_end) \
+                        if (span_start is not None or not args.structured) else None
                 cur_row_annotated = True
 
             if args.debug:
@@ -251,6 +296,7 @@ def annotate_samples(args):
                 "options_sent": base_options,
                 "options_note": "options not listed use the Ollama/model defaults",
                 "structured_output": args.structured,
+                "structured_instruction": STRUCTURED_INSTRUCTION if args.structured else None,
                 "logprobs": args.logprobs,
                 "max_tries": args.max_tries,
                 "disable_system_role": args.disable_system_role,
@@ -338,12 +384,12 @@ def main():
     parser.add_argument(
         "--structured",
         action="store_true",
-        help="use Ollama structured outputs to constrain the response to one of the valid categories"
+        help='use Ollama structured outputs to constrain the response to {"label": <one of the valid categories>}. Appends an instruction to answer in that JSON form to the per-sample prompt'
     )
     parser.add_argument(
         "--logprobs",
         action="store_true",
-        help="request token log-probabilities and add a Confidence column: the probability the model assigned to its full answer"
+        help="request token log-probabilities and add a Confidence column: the probability the model assigned to the text of its answer (with --structured, the label tokens only, excluding the JSON around it)"
     )
     parser.add_argument(
         "--run-metadata",

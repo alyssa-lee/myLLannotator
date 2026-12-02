@@ -184,11 +184,14 @@ options:
                         sampling temperature. Default: the model's default
   --top-p TOP_P         top-p (nucleus) sampling. Default: the model's default
   --num-ctx NUM_CTX     context window size in tokens. Default: Ollama's default
-  --structured          use Ollama structured outputs to constrain the response
-                        to one of the valid categories
+  --structured          use Ollama structured outputs to constrain the
+                        response to {"label": <one of the valid categories>}.
+                        Appends an instruction to answer in that JSON form to
+                        the per-sample prompt
   --logprobs            request token log-probabilities and add a Confidence
-                        column: the probability the model assigned to its
-                        full answer
+                        column: the probability the model assigned to the text
+                        of its answer (with --structured, the label tokens
+                        only, excluding the JSON around it)
   --run-metadata PATH   path for the run metadata JSON file, default is
                         <output_csv>.run.json
   --no-run-metadata     do not write the run metadata JSON file
@@ -205,6 +208,8 @@ options:
 Besides `Annotation`, the output CSV has an `Attempts` column (how many queries the sample needed) and a `Status` column (`ok`, or `invalid` if no valid answer was obtained within `--max-tries`, in which case `Annotation` is `NoAnnotation`). With `--logprobs` there is also a `Confidence` column. Note that a model answer of `NA` (a valid category) is distinct from `NoAnnotation` (no valid answer).
 
 Each run also writes `<output_csv>.run.json`, recording the model tag and digest, quantization, Ollama server and Python package versions, generation options and seed, SHA-256 hashes of the config and input files, and a copy of the config, timing, attempts, and memory use (peak memory of the Python process, and of the loaded model as reported by the Ollama server when available).
+
+With `--structured`, Ollama's structured outputs force the model's answer to be a JSON object `{"label": "<category>"}` whose label is one of the valid categories, so every sample gets a valid category on the first try. Because JSON requires this syntax, the tool appends one sentence to the per-sample prompt telling the model to answer in that form: ` Respond in JSON as {"label": "<category>"}.` (it is shown in the example prompt printed at startup and recorded in the run metadata). Telling the model to expect the JSON matters: constraining the answer to a bare JSON string without telling the model was found to change which category it picked. Even so, the extra sentence makes structured mode a slightly different prompt, so compare its results with the default mode before relying on it. In structured mode, `Confidence` is computed over the tokens of the label only, not the surrounding JSON.
 
 For repeatable runs, set `--seed` (and optionally `--temperature 0`). Results can still differ across hardware, Ollama versions, and model versions, so keep the run metadata file with your results.
 

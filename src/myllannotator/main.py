@@ -109,6 +109,18 @@ def _span_confidence(response, start=None, end=None):
     return math.exp(total)
 
 
+def _request_seed(run_seed, row, attempt):
+    """Seed for one request, derived from the run seed, the row number and the
+    attempt number. Each request needs its own seed: Ollama reseeds the sampler
+    on every request, so sending the run seed unchanged gives every sample the
+    same random draw (some seeds then always pick the top answer, others always
+    pick the runner-up whenever the top answer is below a fixed probability).
+    It also differs between retries, which would otherwise repeat the same
+    invalid answer."""
+    digest = hashlib.sha256(f"{run_seed}:{row}:{attempt}".encode()).digest()
+    return int.from_bytes(digest[:4], "big") >> 1   # non-negative 31-bit integer
+
+
 def _parse_structured(content):
     """Return (label, start, end) from a {"label": ...} JSON response, where
     start/end are the character offsets of the label value. label is "" if invalid."""
@@ -227,9 +239,7 @@ def annotate_samples(args):
         while not cur_row_annotated and tries < args.max_tries:
             options = dict(base_options)
             if args.seed is not None:
-                ## Vary the seed between retries: retrying with an identical
-                ## seed and prompt would just reproduce the same invalid answer.
-                options["seed"] = args.seed + tries
+                options["seed"] = _request_seed(args.seed, i, tries)
 
             LLMresponse = ollama.chat(
                 model=args.model_name,
@@ -292,7 +302,7 @@ def annotate_samples(args):
             "config": config,
             "generation": {
                 "seed": args.seed,
-                "seed_note": "retry k of a row uses seed + k; null means unseeded (non-deterministic)",
+                "seed_note": "each request uses a seed derived from (seed, row number, attempt number) by _request_seed; null means unseeded (non-deterministic)",
                 "options_sent": base_options,
                 "options_note": "options not listed use the Ollama/model defaults",
                 "structured_output": args.structured,
@@ -348,8 +358,8 @@ def main():
     parser.add_argument(
         "--model-name",
         type=str,
-        help="ollama model name, default is llama3.2:latest",
-        default="llama3.2:latest"
+        help="ollama model name, default is llama3.2:3b",
+        default="llama3.2:3b"
     )
     parser.add_argument(
         "--max-tries",
@@ -360,7 +370,7 @@ def main():
     parser.add_argument(
         "--seed",
         type=int,
-        help="random seed for sampling. Retry k of a sample uses seed+k. Default: unseeded (non-deterministic)",
+        help="random seed for the run. Each sample and retry gets its own seed derived from it, so runs are reproducible. Default: unseeded (non-deterministic)",
         default=None
     )
     parser.add_argument(

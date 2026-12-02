@@ -198,10 +198,14 @@ def annotate_samples(args):
     base_options = {}
     if args.temperature is not None:
         base_options["temperature"] = args.temperature
+    if args.top_k is not None:
+        base_options["top_k"] = args.top_k
     if args.top_p is not None:
         base_options["top_p"] = args.top_p
     if args.num_ctx is not None:
         base_options["num_ctx"] = args.num_ctx
+    if args.num_thread is not None:
+        base_options["num_thread"] = args.num_thread
 
     chat_kwargs = {}
     if args.structured:
@@ -376,19 +380,32 @@ def main():
     parser.add_argument(
         "--temperature",
         type=float,
-        help="sampling temperature. Default: the model's default",
+        help="sampling temperature. Default: 0, so the model always gives its most likely answer and reruns give "
+             "the same labels (the seed then has no effect). Use a higher value, e.g. 0.8 (Ollama's own default), to sample",
+        default=0.0
+    )
+    parser.add_argument(
+        "--top-k",
+        type=int,
+        help="top-k sampling: only the k most likely tokens are considered. Default: Ollama's default (40)",
         default=None
     )
     parser.add_argument(
         "--top-p",
         type=float,
-        help="top-p (nucleus) sampling. Default: the model's default",
+        help="top-p (nucleus) sampling. Default: Ollama's default (0.9)",
         default=None
     )
     parser.add_argument(
         "--num-ctx",
         type=int,
         help="context window size in tokens. Default: Ollama's default",
+        default=None
+    )
+    parser.add_argument(
+        "--num-thread",
+        type=int,
+        help="number of CPU threads Ollama uses for the model. Default: Ollama's default (all the machine's cores).",
         default=None
     )
     parser.add_argument(

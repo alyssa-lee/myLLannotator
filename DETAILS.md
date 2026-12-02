@@ -2,23 +2,26 @@
 
 This is the complete reference for myLLannotator. To get started quickly, see the [README](README.md).
 
-- [Requirements](#requirements)
-- [Installation](#installation)
-- [Downloading the model](#downloading-the-model)
-- [Running myLLannotator](#running-myllannotator)
-- [The config file](#the-config-file)
-- [Input and output files](#input-and-output-files)
-- [All options](#all-options)
-- [Run metadata](#run-metadata)
-- [Reproducibility and sampling settings](#reproducibility-and-sampling-settings)
-- [Confidence](#confidence)
-- [Structured mode](#structured-mode)
-- [Using other models](#using-other-models)
-- [Caveats and troubleshooting](#caveats-and-troubleshooting)
-- [Evaluating annotations](#evaluating-annotations)
-- [Plotting confidence against agreement](#plotting-confidence-against-agreement)
-- [Scripts for the paper's analyses](#scripts-for-the-papers-analyses)
-- [Replicating results in the paper](#replicating-results-in-the-paper)
+- [myLLannotator: full documentation](#myllannotator-full-documentation)
+  - [Requirements](#requirements)
+  - [Installation](#installation)
+  - [Downloading the model](#downloading-the-model)
+  - [Running myLLannotator](#running-myllannotator)
+  - [The config file](#the-config-file)
+    - [categories](#categories)
+    - [system\_prompt](#system_prompt)
+    - [per\_sample\_prompt](#per_sample_prompt)
+  - [Input and output files](#input-and-output-files)
+    - [input\_csv](#input_csv)
+    - [output\_csv](#output_csv)
+  - [All options](#all-options)
+  - [Run metadata](#run-metadata)
+  - [Reproducibility and sampling settings](#reproducibility-and-sampling-settings)
+  - [Confidence](#confidence)
+  - [Structured mode](#structured-mode)
+  - [Using other models](#using-other-models)
+  - [Caveats and troubleshooting](#caveats-and-troubleshooting)
+  - [Evaluating annotations](#evaluating-annotations)
 
 ## Requirements
 
@@ -238,7 +241,11 @@ myllannotator input/config.yaml input/input_data.csv annotated_data.csv --model-
 python paper/evaluate.py REFERENCE.csv RUN1.csv [RUN2.csv ...] [--out-dir DIR]
 ```
 
-Samples are matched by the `Annotation_Accession` column, and labels are read from the `Annotation` column of each file (change these with `--key`, `--ref-label` and `--pred-label`). Only samples present in the reference and in every run are evaluated, so all runs are compared on the same samples. A literal `NA` label is treated as the category `NA`, not as missing data, and `NoAnnotation` (no valid answer) always counts as a disagreement.
+Samples are matched by the `Annotation_Accession` column, and labels are read from the `Annotation` column of each file (change these with `--key`, `--ref-label` and `--pred-label`). For the paper the reference is the rules-based annotation of Maddamsetti et al. 2024 (`data/computationally-annotated-gbk-annotation-table.csv`). It calls the Anthropogenic category `Human-impacted`, so `python paper/make_reference_labels.py` writes a copy with that label renamed, `data/maddamsetti2024-reference-labels.csv`, which is the reference the scripts use:
+```
+python paper/make_reference_labels.py
+python paper/evaluate.py data/maddamsetti2024-reference-labels.csv results/llama3.2_3b_temp0_seed1_rep1.csv --out-dir results/evaluation
+``` Only samples present in the reference and in every run are evaluated, so all runs are compared on the same samples. A literal `NA` label is treated as the category `NA`, not as missing data, and `NoAnnotation` (no valid answer) always counts as a disagreement.
 
 For each run, it prints:
 - accuracy (with a 95% Wilson confidence interval), and accuracy excluding samples where either the reference or the model says `NA`
@@ -260,7 +267,7 @@ The reference is what the model is compared against, not necessarily the truth: 
 
 For runs made with `--logprobs`, `paper/plot_confidence.py` makes one bar chart per run: how many samples fall in each confidence bin, with each bar split into samples that agree with the reference labels and samples that do not, and labelled with the share that agree. It needs matplotlib.
 ```
-python paper/plot_confidence.py data/gbk-annotation-table-annotated.csv results/llama3.2_3b_temp0_seed1_rep1.csv --out-dir results/figures --reference-name "rules-based labels"
+python paper/plot_confidence.py data/maddamsetti2024-reference-labels.csv results/llama3.2_3b_temp0_seed1_rep1.csv --out-dir results/figures --reference-name "Maddamsetti et al. 2024"
 ```
 Each run's figure is saved as `<out-dir>/confidence_<run>.png` (`--format pdf` for PDF). The bins are 0–0.5, 0.5–0.6, 0.6–0.7, 0.7–0.8, 0.8–0.9, 0.9–0.95, 0.95–0.99 and 0.99–1 by default, finer near 1 where most samples are (change them with `--edges` or `--bins`). All figures share the same bins and y-axis range so they can be compared side by side (`--own-scale` gives each its own range). The per-bin counts are also printed, and `--csv` writes them to a file.
 

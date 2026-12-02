@@ -46,7 +46,7 @@ The settings of `run_seeds.sh` work the same way. All sampling settings are pass
 |---|---|---|
 | `CONFIG` | `paper/prompts/environment_annotation_main_prompt.yaml` | prompt config |
 | `INPUT` | `data/gbk-annotation-table.csv` | input CSV |
-| `REFERENCE` | `data/gbk-annotation-table-annotated.csv` | reference labels for the evaluation; `REFERENCE=""` skips it |
+| `REFERENCE` | `data/maddamsetti2024-reference-labels.csv` | reference labels for the evaluation: the rules-based annotation of Maddamsetti et al. 2024, with Human-impacted renamed to Anthropogenic (make it with `python paper/make_reference_labels.py`); `REFERENCE=""` skips the evaluation |
 | `MODEL` | `llama3.2:3b` | Ollama model |
 | `TEMPERATURE` | `0` | sampling temperature |
 | `TOP_K` | `40` | top-k (Ollama's default, set explicitly) |

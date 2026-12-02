@@ -247,6 +247,17 @@ annotate)
 evaluate)
     runs=()
     while read -r seed r; do runs+=("$(run_file "$seed" "$r")"); done < <(run_list)
+    ## The shared filesystem can briefly show a node an incomplete copy of a file
+    ## just written on another node, so wait until every run has all the rows.
+    want=$(( $(wc -l < "$INPUT") ))
+    for run in "${runs[@]}"; do
+        for _ in $(seq 1 30); do
+            [[ -f "$run" && $(wc -l < "$run") -ge $want ]] && break
+            sleep 10
+        done
+        [[ -f "$run" && $(wc -l < "$run") -ge $want ]] \
+            || { echo "$run has fewer rows than $INPUT; not evaluating" >&2; exit 1; }
+    done
     report="$OUT/evaluation_${LABEL}.txt"
     "$VENV/bin/python" paper/evaluate.py "$REFERENCE" "${runs[@]}" \
         --out-dir "$OUT/evaluation_${LABEL}" | tee "$report"

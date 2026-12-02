@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 
 import ollama
+import yaml
 from tqdm import tqdm
 
 NO_ANNOTATION = "NoAnnotation"
@@ -91,6 +92,28 @@ def _sequence_confidence(response):
     return math.exp(sum(t.logprob for t in lp))
 
 
+def load_config(path):
+    """Load and validate the YAML config: categories, system_prompt, per_sample_prompt."""
+    with open(path) as f:
+        config = yaml.safe_load(f)
+    if not isinstance(config, dict):
+        raise SystemExit(f"{path}: expected a YAML mapping with the keys categories, system_prompt, per_sample_prompt")
+    for key in ("categories", "system_prompt", "per_sample_prompt"):
+        if key not in config:
+            raise SystemExit(f"{path}: missing required key '{key}'")
+    categories = config["categories"]
+    ## YAML turns unquoted No/Off/Y/null/etc. into booleans or None, so require real strings.
+    if (not isinstance(categories, list) or not categories
+            or not all(isinstance(c, str) and c for c in categories)):
+        raise SystemExit(f"{path}: 'categories' must be a list of non-empty quoted strings, e.g. [\"Human\", \"Animal\", \"NA\"]")
+    if len(set(categories)) != len(categories):
+        raise SystemExit(f"{path}: 'categories' contains duplicates")
+    for key in ("system_prompt", "per_sample_prompt"):
+        if not isinstance(config[key], str) or not config[key].strip():
+            raise SystemExit(f"{path}: '{key}' must be a non-empty string")
+    return config
+
+
 def annotate_samples(args):
     if args.debug:
         print("Settings: ")
@@ -102,15 +125,13 @@ def annotate_samples(args):
         header = data[0]
         data = data[1:]
 
-    with open(args.valid_categories) as f:
-        categories = [line.rstrip() for line in f]
+    config = load_config(args.config)
+    categories = config["categories"]
 
     categories_str = ', '.join(['"' + category + '"' for category in categories])
 
-    with open(args.system_prompt) as f:
-        system_prompt = f.read().strip().format(categories=categories_str)
-    with open(args.per_sample_prompt) as f:
-        per_sample_prompt = f.read().strip()
+    system_prompt = config["system_prompt"].strip().format(categories=categories_str)
+    per_sample_prompt = config["per_sample_prompt"].strip()
 
     if not args.silent:
         print("System prompt:")
@@ -223,6 +244,7 @@ def annotate_samples(args):
             "python_version": platform.python_version(),
             "platform": platform.platform(),
             "machine": platform.machine(),
+            "config": config,
             "generation": {
                 "seed": args.seed,
                 "seed_note": "retry k of a row uses seed + k; null means unseeded (non-deterministic)",
@@ -234,9 +256,7 @@ def annotate_samples(args):
                 "disable_system_role": args.disable_system_role,
             },
             "files_sha256": {
-                "valid_categories": _sha256(args.valid_categories),
-                "system_prompt": _sha256(args.system_prompt),
-                "per_sample_prompt": _sha256(args.per_sample_prompt),
+                "config": _sha256(args.config),
                 "input_csv": _sha256(args.input_csv),
             },
             "results": {
@@ -263,19 +283,9 @@ def main():
 
     parser = argparse.ArgumentParser(description="myLLannotator")
     parser.add_argument(
-        "valid_categories",
+        "config",
         type=str,
-        help=".txt file of valid categories, separated by line breaks."
-    )
-    parser.add_argument(
-        "system_prompt",
-        type=str,
-        help=".txt file containing system prompt"
-    )
-    parser.add_argument(
-        "per_sample_prompt",
-        type=str,
-        help=".txt file containing per-sample prompt"
+        help=".yaml file containing the valid categories, system prompt, and per-sample prompt"
     )
     parser.add_argument(
         "input_csv",

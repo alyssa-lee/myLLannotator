@@ -49,6 +49,7 @@ See [How to run](#how-to-run) and [Usage](#usage). Example input files are locat
 - python>=3.10
 - ollama>=0.6.1
 - tqdm>=4.41.0
+- pyyaml>=5.1
 
 
 To reproduce paper figures:
@@ -86,65 +87,62 @@ The following sample commands use the example data under `input/` and write the 
 
 How to run with package installed:
 ```
-myllannotator input/valid_categories.txt input/system_prompt.txt input/per_sample_prompt.txt input/input_data.csv annotated_data.csv
+myllannotator input/config.yaml input/input_data.csv annotated_data.csv
 ```
 
 How to run without package installed (assuming all dependencies are installed):
 ```
-python main.py input/valid_categories.txt input/system_prompt.txt input/per_sample_prompt.txt input/input_data.csv annotated_data.csv
+python main.py input/config.yaml input/input_data.csv annotated_data.csv
 ```
 
 ## Usage
 Brief overview of command line usage:
 ```
-usage: myllannotator [-h]
-                     valid_categories system_prompt per_sample_prompt
-                     input_csv output_csv
+usage: myllannotator [-h] [options] config input_csv output_csv
 
 positional arguments:
-  valid_categories   .txt file of valid categories, separated by line breaks.
-  system_prompt      .txt file containing system prompt
-  per_sample_prompt  .txt file containing per-sample prompt
-  input_csv          .csv file of input data
-  output_csv         .csv file for output data
+  config      .yaml file containing the valid categories, system prompt, and
+              per-sample prompt
+  input_csv   .csv file of input data
+  output_csv  .csv file for output data
 
 options:
-  -h, --help         show this help message and exit
+  -h, --help  show this help message and exit
 ```
 
-Also see `input/` for examples of each input format.
+Also see `input/` for examples of each input format. The optional arguments are listed [below](#optional-arguments-and-using-other-models).
 
-### valid_categories (.txt)
-List of categories separated by line breaks. Make sure to include an NA category if you want the model to have the option to assign no annotation.
+### config (.yaml)
+One YAML file holds everything that defines the annotation task: the valid categories, the system prompt, and the per-sample prompt. All three keys are required. Keeping them together makes it easy to keep, compare, and share different prompt versions as separate files.
 
-Example:
+Example (see `input/config.yaml` for the full version):
+```yaml
+categories: ["Humans", "Livestock", "Food", "NA"]
+
+system_prompt: |
+  You are an annotation tool for labeling the environment category that a microbial sample came from, given the host and isolation source metadata reported for this genome. Label the sample as one of the following categories: {categories} ...
+
+per_sample_prompt: |
+  Consider a microbial sample from the host "{1}" and the isolation source "{2}". Label the sample as one of the following categories: {categories}. Give a strictly one-word response without punctuation marks.
 ```
-Human
-Animal
-NA
-```
 
-### system_prompt (.txt)
-The system prompt guides the LLM's overall behavior. Here you should give specific instructions for the annotation task.
+#### categories
+A list of the valid categories. **Put every category in quotes**, as in `["Human", "Animal", "NA"]`. Without quotes, YAML converts some words (such as `No`, `Off`, `Y`, or `null`) into booleans or empty values; the tool exits with an error if any category is not a string. Make sure to include an `"NA"` category if you want the model to have the option to assign no annotation. A model response is only accepted if it exactly matches one of these categories.
 
-Optionally, you can include `{categories}` somewhere in the text, which will be replaced by a comma-separated list of the values in `valid_categories` (for example, `"Human", "Animal", "NA"`). The tool will print the properly formatted version upon running so you can check if it is what you expected.
+#### system_prompt
+The system prompt guides the LLM's overall behavior. Here you should give specific instructions for the annotation task. Using `|` after the key lets you write the prompt over multiple lines.
 
-Example:
-> ```You are an annotation tool for labeling the environment category that a microbial sample came from, given the host and isolation source metadata reported for this genome. Label the sample as one of the following categories: {categories} by following the following criteria. Samples from a human body should be labeled 'Humans'. Samples from domesticated or farm animals [...] Give a strictly one-word response that exactly matches of these categories, omitting punctuation marks.```
+Optionally, you can include `{categories}` somewhere in the text, which will be replaced by a comma-separated list of the values in `categories` (for example, `"Human", "Animal", "NA"`). The tool will print the properly formatted version upon running so you can check if it is what you expected.
 
-### per_sample_prompt (.txt)
+#### per_sample_prompt
 The per-sample prompt tells the LLM the relevant metadata for each sample.
 
-The way you write this prompt **will depend on the columns in your input data**. Where you write `{0}` in the prompt, it will be replaced by the value in column 0 of the input data, `{1}` will be replaced by the value in column 1, etc. See the example below. The tool will print the properly formatted version upon running so you can check if it is what you expected.
+The way you write this prompt **will depend on the columns in your input data**. Where you write `{0}` in the prompt, it will be replaced by the value in column 0 of the input data, `{1}` will be replaced by the value in column 1, etc. See the example above. You can also include `{categories}`, as in the system prompt. The tool will print the properly formatted version upon running so you can check if it is what you expected.
 
-Optionally, you can include `{categories}` somewhere in the text, which will be replaced by a comma-separated list of the values in `valid_categories` (for example, `"Human", "Animal", "NA"`). The tool will print the properly formatted version upon running so you can check if it is what you expected.
-
-Example (for an input dataset with three columns `Annotation_Accession,host,isolation_source`):
-> ```Consider a microbial sample from the host "{1}" and the isolation source "{2}". Label the sample as one of the following categories: {categories}. Give a strictly one-word response without punctuation marks.```
-
-For the first sample, the prompt received by the LLM will be:
+For the first sample of `input/input_data.csv`, the prompt received by the LLM will be:
 > ```Consider a microbial sample from the host "chicken" and the isolation source "Epidemic materials". Label the sample as one of the following categories: "Humans", "Livestock", "Food", "Freshwater", "Anthropogenic", "Marine", "Sediment", "Agriculture", "Soil", "Terrestrial", "Plants", "Animals", "NA". Give a strictly one-word response without punctuation marks.```
 
+Because the prompts are inserted with Python's `str.format`, any literal curly braces in a prompt must be doubled (`{{` and `}}`).
 
 ### input_csv (.csv)
 
@@ -206,7 +204,7 @@ options:
 ### Extra output columns and run metadata
 Besides `Annotation`, the output CSV has an `Attempts` column (how many queries the sample needed) and a `Status` column (`ok`, or `invalid` if no valid answer was obtained within `--max-tries`, in which case `Annotation` is `NoAnnotation`). With `--logprobs` there is also a `Confidence` column. Note that a model answer of `NA` (a valid category) is distinct from `NoAnnotation` (no valid answer).
 
-Each run also writes `<output_csv>.run.json`, recording the model tag and digest, quantization, Ollama server and Python package versions, generation options and seed, SHA-256 hashes of the prompt and input files, timing, attempts, and memory use (peak memory of the Python process, and of the loaded model as reported by the Ollama server when available).
+Each run also writes `<output_csv>.run.json`, recording the model tag and digest, quantization, Ollama server and Python package versions, generation options and seed, SHA-256 hashes of the config and input files, and a copy of the config, timing, attempts, and memory use (peak memory of the Python process, and of the loaded model as reported by the Ollama server when available).
 
 For repeatable runs, set `--seed` (and optionally `--temperature 0`). Results can still differ across hardware, Ollama versions, and model versions, so keep the run metadata file with your results.
 
@@ -219,7 +217,7 @@ ollama pull gemma3:latest
 ```
 
 And then modify your command to include `--model-name gemma3`:
-> ```myllannotator input/valid_categories.txt input/system_prompt.txt input/per_sample_prompt.txt input/input_data.csv annotated_data.csv --model-name gemma3 --debug --max-tries 3```
+> ```myllannotator input/config.yaml input/input_data.csv annotated_data.csv --model-name gemma3 --debug --max-tries 3```
 
 To view all the models you have downloaded:
 ```

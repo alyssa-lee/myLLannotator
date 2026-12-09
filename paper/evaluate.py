@@ -111,18 +111,39 @@ def fleiss_kappa(label_lists):
     return (p_bar - pe) / (1 - pe) if pe < 1 else float("nan")
 
 
-def bootstrap_ci(ref, pred, n_boot, seed=0):
-    """Percentile 95% CI for Cohen's kappa, resampling samples with replacement."""
+def balanced_accuracy(ref, pred):
+    """Mean over the reference categories of the recall (share of that category's
+    samples the model labels correctly). Unlike accuracy, every category counts
+    equally, however large it is. NoAnnotation counts as incorrect."""
+    total, correct = Counter(ref), Counter(r for r, p in zip(ref, pred) if r == p)
+    return sum(correct[c] / total[c] for c in total) / len(total) if total else float("nan")
+
+
+def bootstrap_cis(ref, pred, n_boot, stats, seed=0):
+    """Percentile 95% CIs for several statistics at once, resampling samples with
+    replacement (the same resamples for every statistic).
+    stats: {name: function(ref, pred) -> number}. Returns {name: (low, high)}."""
     if n_boot <= 0:
-        return (float("nan"), float("nan"))
+        return {name: (float("nan"), float("nan")) for name in stats}
     rng = random.Random(seed)
     n = len(ref)
-    stats = []
+    values = {name: [] for name in stats}
     for _ in range(n_boot):
         idx = [rng.randrange(n) for _ in range(n)]
-        stats.append(cohen_kappa([ref[i] for i in idx], [pred[i] for i in idx]))
-    stats.sort()
-    return (stats[int(0.025 * (n_boot - 1))], stats[int(0.975 * (n_boot - 1))])
+        r = [ref[i] for i in idx]
+        p = [pred[i] for i in idx]
+        for name, fn in stats.items():
+            values[name].append(fn(r, p))
+    out = {}
+    for name, v in values.items():
+        v.sort()
+        out[name] = (v[int(0.025 * (n_boot - 1))], v[int(0.975 * (n_boot - 1))])
+    return out
+
+
+def bootstrap_ci(ref, pred, n_boot, seed=0):
+    """Percentile 95% CI for Cohen's kappa, resampling samples with replacement."""
+    return bootstrap_cis(ref, pred, n_boot, {"kappa": cohen_kappa}, seed)["kappa"]
 
 
 def per_class(ref, pred, classes):
@@ -185,7 +206,8 @@ def evaluate_run(name, keys, ref_rows, run_rows, args):
                          "agreement": sum(sel) / len(sel) if sel else float("nan")})
 
     acc_lo, acc_hi = wilson_ci(correct, n)
-    k_lo, k_hi = bootstrap_ci(ref, pred, args.bootstrap)
+    cis = bootstrap_cis(ref, pred, args.bootstrap, {"kappa": cohen_kappa, "balanced_accuracy": balanced_accuracy})
+    k_lo, k_hi = cis["kappa"]
     summary = {
         "run": name,
         "n": n,
@@ -198,6 +220,9 @@ def evaluate_run(name, keys, ref_rows, run_rows, args):
         "accuracy_ci_high": acc_hi,
         "accuracy_excluding_NA": (sum(r == p for r, p in excl) / len(excl)) if excl else float("nan"),
         "n_excluding_NA": len(excl),
+        "balanced_accuracy": balanced_accuracy(ref, pred),
+        "balanced_accuracy_ci_low": cis["balanced_accuracy"][0],
+        "balanced_accuracy_ci_high": cis["balanced_accuracy"][1],
         "cohen_kappa": cohen_kappa(ref, pred),
         "kappa_ci_low": k_lo,
         "kappa_ci_high": k_hi,
@@ -237,6 +262,8 @@ def print_run(res, top):
     print(f"  accuracy excluding samples where either says NA: {fmt(s['accuracy_excluding_NA'])}  (n = {s['n_excluding_NA']})")
     kci = "" if math.isnan(s["kappa_ci_low"]) else f"  (95% bootstrap CI {fmt(s['kappa_ci_low'])}-{fmt(s['kappa_ci_high'])})"
     print(f"  Cohen's kappa: {fmt(s['cohen_kappa'])}{kci}")
+    bci = "" if math.isnan(s["balanced_accuracy_ci_low"]) else f"  (95% bootstrap CI {fmt(s['balanced_accuracy_ci_low'])}-{fmt(s['balanced_accuracy_ci_high'])})"
+    print(f"  balanced accuracy (mean recall over categories): {fmt(s['balanced_accuracy'])}{bci}")
     print(f"  macro F1: {fmt(s['macro_F1'])}   weighted F1: {fmt(s['weighted_F1'])}")
     print(f"  NA: reference {s['reference_NA']}, model {s['predicted_NA']}, both {s['both_NA']}; "
           f"model labelled a reference-NA sample {s['model_labelled_reference_NA']}x; "

@@ -17,8 +17,8 @@ run that did not finish, and has no metadata file, is not listed). For each run:
 - where it ran: the host and GPU, from the SLURM job log when there is one;
 - for the environment annotation (input data/Maddamsetti2024/gbk-annotation-table.csv):
   agreement with the reference labels with a 95% Wilson interval, agreement
-  excluding NA, Cohen's kappa with a 95% bootstrap interval, macro and weighted
-  F1, and NA handling; for each category (NA first), the one-vs-rest confusion
+  excluding NA, balanced accuracy (mean recall over categories) and Cohen's
+  kappa, each with a 95% bootstrap interval, macro and weighted F1, and NA handling; for each category (NA first), the one-vs-rest confusion
   counts TP, FP, FN and TN with precision, recall and F1; and agreement with
   the main run
   (llama3.2:3b, main prompt, temperature 0, seed 1, repeat 1);
@@ -30,6 +30,9 @@ run that did not finish, and has no metadata file, is not listed). For each run:
   categories, every mismatch is one FP (for the model's label) and one FN (for
   the reference's label), except NoAnnotation (no valid answer), which is an FN
   for the reference's label but no category's FP;
+  The full confusion matrix of each environment run (rows: reference label,
+  columns: model label, including NoAnnotation when it occurs) is written to
+  confusion_matrices/ next to OUTPUT.csv, one CSV per run;
 - for the lifestyle annotation (no reference labels): the share of each label,
   and agreement with the lifestyle main-prompt run.
 
@@ -48,7 +51,7 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from evaluate import bootstrap_ci, cohen_kappa, nanmean, per_class, read_labels, wilson_ci  # noqa: E402
+from evaluate import balanced_accuracy, bootstrap_cis, cohen_kappa, nanmean, per_class, read_labels, wilson_ci  # noqa: E402
 
 ENV_INPUT = "gbk-annotation-table.csv"
 LIFE_INPUT = "lifestyle-annotation-input.csv"
@@ -124,6 +127,7 @@ def main():
     env_main = next((r for r in runs if is_main(r, ENV_INPUT, "environment_annotation_main_prompt.yaml")), None)
     life_main = next((r for r in runs if is_main(r, LIFE_INPUT, "lifestyle_annotation_main_prompt.yaml")), None)
 
+    cm_dir = os.path.join(os.path.dirname(os.path.abspath(args.output)), "confusion_matrices")
     rows = []
     for r in runs:
         meta, argv, g, res, mod = r["meta"], r["argv"], r["meta"]["generation"], r["meta"]["results"], r["meta"]["model"]
@@ -182,7 +186,8 @@ def main():
             ex = [(a, b) for a, b in zip(t, q) if a != "NA" and b != "NA"]
             pc = {x["class"]: x for x in per_class(t, q, ENV_CATS)}
             real = [x for x in pc.values() if x["n_reference"]]
-            k_lo, k_hi = bootstrap_ci(t, q, args.bootstrap)
+            cis = bootstrap_cis(t, q, args.bootstrap, {"kappa": cohen_kappa, "balanced_accuracy": balanced_accuracy})
+            k_lo, k_hi = cis["kappa"]
             rna = sum(a == "NA" for a in t)
             qna = sum(b == "NA" for b in q)
             both = sum(a == "NA" and b == "NA" for a, b in zip(t, q))
@@ -190,6 +195,9 @@ def main():
                 "reference": args.reference,
                 "agreement": fmt(c / n), "agreement_ci_low": fmt(lo), "agreement_ci_high": fmt(hi),
                 "agreement_excluding_NA": fmt(sum(a == b for a, b in ex) / len(ex)), "n_excluding_NA": len(ex),
+                "balanced_accuracy": fmt(balanced_accuracy(t, q)),
+                "balanced_accuracy_ci_low": fmt(cis["balanced_accuracy"][0]),
+                "balanced_accuracy_ci_high": fmt(cis["balanced_accuracy"][1]),
                 "cohen_kappa": fmt(cohen_kappa(t, q)), "kappa_ci_low": fmt(k_lo), "kappa_ci_high": fmt(k_hi),
                 "macro_F1": fmt(nanmean([x["F1"] for x in real])),
                 "weighted_F1": fmt(sum(x["F1"] * x["n_reference"] for x in real) / sum(x["n_reference"] for x in real)),
@@ -198,6 +206,19 @@ def main():
             })
             row["n_correct"] = c
             row["n_mismatched"] = n - c
+            ## full confusion matrix of this run, one CSV per run
+            os.makedirs(cm_dir, exist_ok=True)
+            cm = Counter(zip(t, q))
+            cols = ENV_CATS + (["NoAnnotation"] if "NoAnnotation" in q else [])
+            cm_name = "_".join([os.path.basename(r["config"]).replace(".yaml", ""), mod.get("resolved_name", "model").replace(":", "_"),
+                                f"temp{opts.get('temperature', '')}", f"seed{g['seed']}", f"rep{rep.group(1) if rep else ''}"]
+                               + (["structured"] if g["structured_output"] else [])) + ".csv"
+            with open(os.path.join(cm_dir, cm_name), "w", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(["reference \\ model"] + cols)
+                for a in ENV_CATS:
+                    w.writerow([a] + [cm.get((a, b), 0) for b in cols])
+            row["confusion_matrix_file"] = os.path.join("confusion_matrices", cm_name)
             ## one-vs-rest confusion counts per category, NA first
             for cat in ["NA"] + [x for x in ENV_CATS if x != "NA"]:
                 x = pc[cat]

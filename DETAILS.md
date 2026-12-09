@@ -241,7 +241,7 @@ myllannotator input/config.yaml input/input_data.csv annotated_data.csv --model-
 python paper/evaluate.py REFERENCE.csv RUN1.csv [RUN2.csv ...] [--out-dir DIR]
 ```
 
-Samples are matched by the `Annotation_Accession` column, and labels are read from the `Annotation` column of each file (change these with `--key`, `--ref-label` and `--pred-label`). For the paper the reference is the rules-based annotation of Maddamsetti et al. 2024 (`data/computationally-annotated-gbk-annotation-table.csv`). It calls the Anthropogenic category `Human-impacted`, so `python paper/make_reference_labels.py` writes a copy with that label renamed, `data/maddamsetti2024-reference-labels.csv`, which is the reference the scripts use:
+Samples are matched by the `Annotation_Accession` column, and labels are read from the `Annotation` column of each file (change these with `--key`, `--ref-label` and `--pred-label`). For the paper the reference is the rules-based annotation of Maddamsetti et al. 2024 (`data/Maddamsetti2024/computationally-annotated-gbk-annotation-table.csv`). It calls the Anthropogenic category `Human-impacted`, so `python paper/make_reference_labels.py` writes a copy with that label renamed, `data/maddamsetti2024-reference-labels.csv`, which is the reference the scripts use:
 ```
 python paper/make_reference_labels.py
 python paper/evaluate.py data/maddamsetti2024-reference-labels.csv results/llama3.2_3b_temp0_seed1_rep1.csv --out-dir results/evaluation

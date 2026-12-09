@@ -12,7 +12,7 @@
 # the main prompt, but the system prompt is restructured as a task statement
 # plus a list of definitions, and the per-sample prompt is a terse field list.
 #
-# Input: data/gbk-annotation-table.csv, whose columns are
+# Input: data/Maddamsetti2024/gbk-annotation-table.csv, whose columns are
 # Annotation_Accession (0), host (1), isolation_source (2).
 
 categories: ["Agriculture", "Animals", "Food", "Freshwater", "Anthropogenic", "Humans", "Livestock", "Marine", "Plants", "Sediment", "Soil", "Terrestrial", "NA"]

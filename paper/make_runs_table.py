@@ -15,11 +15,21 @@ run that did not finish, and has no metadata file, is not listed). For each run:
   versions, temperature, seed, top-k, top-p, context window, threads,
   structured mode, run time, speed, memory, attempts and invalid answers;
 - where it ran: the host and GPU, from the SLURM job log when there is one;
-- for the environment annotation (input data/gbk-annotation-table.csv):
+- for the environment annotation (input data/Maddamsetti2024/gbk-annotation-table.csv):
   agreement with the reference labels with a 95% Wilson interval, agreement
   excluding NA, Cohen's kappa with a 95% bootstrap interval, macro and weighted
-  F1, per-category F1, NA handling, and agreement with the main run
+  F1, and NA handling; for each category (NA first), the one-vs-rest confusion
+  counts TP, FP, FN and TN with precision, recall and F1; and agreement with
+  the main run
   (llama3.2:3b, main prompt, temperature 0, seed 1, repeat 1);
+  For NA, "positive" means "assigned NA": TP = both say NA, FP = the model
+  says NA where the reference has a category, FN = the reference says NA where
+  the model gave a category, TN = neither says NA. For any other category C:
+  TP = both say C, FP = the model says C and the reference does not, FN = the
+  reference says C and the model does not, TN = neither says C. Across
+  categories, every mismatch is one FP (for the model's label) and one FN (for
+  the reference's label), except NoAnnotation (no valid answer), which is an FN
+  for the reference's label but no category's FP;
 - for the lifestyle annotation (no reference labels): the share of each label,
   and agreement with the lifestyle main-prompt run.
 
@@ -186,8 +196,16 @@ def main():
                 "reference_NA": rna, "model_NA": qna, "both_NA": both,
                 "model_labelled_reference_NA": rna - both, "model_NA_on_reference_label": qna - both,
             })
-            for cat in ENV_CATS:
-                row[f"F1_{cat}"] = fmt(pc[cat]["F1"])
+            row["n_correct"] = c
+            row["n_mismatched"] = n - c
+            ## one-vs-rest confusion counts per category, NA first
+            for cat in ["NA"] + [x for x in ENV_CATS if x != "NA"]:
+                x = pc[cat]
+                for m in ("TP", "FP", "FN", "TN"):
+                    row[f"{cat}_{m}"] = x[m]
+                row[f"{cat}_precision"] = fmt(x["precision"])
+                row[f"{cat}_recall"] = fmt(x["recall"])
+                row[f"{cat}_F1"] = fmt(x["F1"])
             if env_main:
                 m = [env_main["labels"][k] for k in keys]
                 row["agreement_with_main_run"] = fmt(sum(a == b for a, b in zip(m, q)) / n)

@@ -22,7 +22,7 @@ import csv
 import sys
 
 COLUMNS = ["Annotation_Accession", "host", "isolation_source", "Organism"]
-SOURCE = "data/FileS3-Complete-Genomes-with-Duplicated-ARG-annotation.csv"
+SOURCE = "data/Maddamsetti2024/FileS3-Complete-Genomes-with-Duplicated-ARG-annotation.csv"
 OUTPUT = "data/lifestyle-annotation-input.csv"
 
 

@@ -11,7 +11,7 @@
 # is reworded, but the categories, their order, the rules (in the same order)
 # and the layout are the same as in the main prompt.
 #
-# Input: data/gbk-annotation-table.csv, whose columns are
+# Input: data/Maddamsetti2024/gbk-annotation-table.csv, whose columns are
 # Annotation_Accession (0), host (1), isolation_source (2).
 
 categories: ["Agriculture", "Animals", "Food", "Freshwater", "Anthropogenic", "Humans", "Livestock", "Marine", "Plants", "Sediment", "Soil", "Terrestrial", "NA"]

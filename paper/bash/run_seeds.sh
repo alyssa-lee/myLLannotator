@@ -23,7 +23,7 @@
 set -euo pipefail
 
 CONFIG="${CONFIG:-paper/prompts/environment_annotation_main_prompt.yaml}"
-INPUT="${INPUT:-data/gbk-annotation-table.csv}"
+INPUT="${INPUT:-data/Maddamsetti2024/gbk-annotation-table.csv}"
 ## Reference labels: the rules-based annotation of Maddamsetti et al. 2024, with
 ## "Human-impacted" renamed to "Anthropogenic" (made by paper/make_reference_labels.py).
 REFERENCE="${REFERENCE-data/maddamsetti2024-reference-labels.csv}"   # REFERENCE="" skips the evaluation (e.g. no reference labels)

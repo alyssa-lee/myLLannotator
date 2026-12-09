@@ -17,7 +17,7 @@ Usage (from the repository root):
 import csv
 import sys
 
-SOURCE = "data/computationally-annotated-gbk-annotation-table.csv"
+SOURCE = "data/Maddamsetti2024/computationally-annotated-gbk-annotation-table.csv"
 OUTPUT = "data/maddamsetti2024-reference-labels.csv"
 RENAME = {"Human-impacted": "Anthropogenic"}
 

@@ -24,4 +24,17 @@ requires = ["hatchling"]
 [tool.hatch.build.targets.wheel]
 packages = ["src/myllannotator/"]
 
+## The source distribution holds only the tool, its example inputs and its
+## documentation; the paper's analysis code and results (paper/) stay in the
+## repository and its archive but are not part of the package.
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/myllannotator/",
+    "input/",
+    "README.md",
+    "DETAILS.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
 

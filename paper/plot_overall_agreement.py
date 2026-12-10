@@ -10,12 +10,12 @@ import matplotlib.pyplot as plt
 RUNS = "paper/results/runs"
 D = "paper/results/confidence_maddamsetti2024"
 ref = {r["Annotation_Accession"]: r["Annotation"] for r in csv.DictReader(open("data/maddamsetti2024-reference-labels.csv", newline=""))}
-annotators = [("Claude-generated\nkeyword script", "data/gbk-annotation-table-annotated-by-claude.csv"),
+annotators = [("Claude\nkeyword script", "paper/results/claude_annotations/gbk-annotation-table-labeled-environment-category-claude-2026-12-10.csv"),
               ("mistral:7b", f"{RUNS}/mistral_7b_temp0_seed1_rep1.csv"),
               ("gemma3:4b", f"{RUNS}/gemma3_4b_temp0_seed1_rep1.csv"),
               ("llama3.2:3b", f"{RUNS}/llama3.2_3b_temp0_seed1_rep1.csv")]
 SURFACE, TEXT, TEXT2, MUTED, GRID, AXIS = "#fcfcfb", "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7"
-SCRIPT, LLM = "#898781", "#2a78d6"   # neutral gray for the rules-style script, blue for the LLMs
+SCRIPT, LLM = "#898781", "#2a78d6"   # neutral gray for Claude, blue for the local LLMs
 
 rows = []
 for name, path in annotators:
@@ -45,7 +45,7 @@ ax.grid(True, axis="y", color=GRID, linewidth=0.6); ax.set_axisbelow(True)
 for s in ("top", "right"): ax.spines[s].set_visible(False)
 ax.tick_params(length=0)
 ax.set_title(f"Overall agreement, {rows[0][4]} genomes (temperature 0, main prompt)", loc="left", fontsize=10, color=TEXT, pad=8)
-fig.text(0.99, -0.02, "error bars: 95% Wilson intervals; the keyword script has no confidence score", ha="right", fontsize=7, color=MUTED)
+fig.text(0.99, -0.02, "error bars: 95% Wilson intervals; the Claude keyword script has no confidence score", ha="right", fontsize=7, color=MUTED)
 out = f"{D}/overall_agreement.png"
 fig.savefig(out, dpi=200, bbox_inches="tight", facecolor=SURFACE)
 print("Figure written to", out)

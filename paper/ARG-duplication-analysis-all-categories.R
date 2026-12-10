@@ -5,7 +5,8 @@
 ##   - Maddamsetti et al. 2024 (rules-based; the reference)
 ##   - llama3.2:3b, mistral:7b and gemma3:4b (myLLannotator, main environment
 ##     prompt, temperature 0)
-##   - a keyword script written by Claude
+##   - Claude Opus 5.5, medium effort (claude.ai chat given the same environment and lifestyle prompts
+##     and input files; results/claude_annotations/, with transcripts)
 ##
 ## Changes from simple-ARG-duplication-analysis.R:
 ##   - No merging of categories (Marine/Freshwater -> Water, Sediment/Soil/
@@ -23,7 +24,14 @@
 ##     per annotation. The lifestyle reannotation (Pathogen, Commensal,
 ##     Environmental, Endosymbiont) is analyzed the same way, for llama3.2:3b
 ##     (original and main lifestyle prompts, and without the species name),
-##     mistral:7b and gemma3:4b (Figures 3 and 4, files starting "lifestyle-").
+##     mistral:7b, gemma3:4b and Claude (Figures 3 and 4, files starting "lifestyle-").
+##   - Genomes analyzed: every genome that passed the quality control of
+##     Maddamsetti et al. 2024 (rebuilt from genome-assembly-metadata.csv and
+##     bad-replicons.csv, minus the Hawkey et al. 2022 overlaps), not only those
+##     in File S3. File S3 holds the QC-passed genomes to which the rules-based
+##     reference gave an environment category, so an annotation that gives a
+##     category where the reference says NA now contributes those genomes too.
+##     For the reference itself the analyzed genomes are exactly File S3.
 ##   - The tables behind every panel are written as Source Data.
 ##   - Every axis of proportions starts at 0, and each panel reports the number
 ##     of genomes it covers (n).
@@ -60,6 +68,7 @@ library(tidyverse)
 library(cowplot)
 library(data.table)
 library(stringi)
+library(ggalluvial)
 
 ################################################################################
 ## Input and output files.
@@ -68,7 +77,15 @@ genomes.file <- "../data/Maddamsetti2024/FileS3-Complete-Genomes-with-Duplicated
 duplicate.proteins.file <- "../data/Maddamsetti2024/duplicate-proteins.csv"
 all.proteins.file <- "../data/Maddamsetti2024/all-proteins.csv"
 out.dir <- "results/ARG_analysis"
-singleton.cache <- file.path(out.dir, "singleton-ARG-proteins.csv")
+## Quality control of Maddamsetti et al. 2024: complete genomes with no gaps
+## (genome-assembly-metadata.csv), minus genomes in which a plasmid is longer
+## than the chromosome (bad-replicons.csv), minus the genomes that overlap the
+## Hawkey et al. 2022 clinical validation data. File S3 is these genomes with an
+## environment category; the analysis uses all QC-passed genomes.
+genome.metadata.file <- "../data/Maddamsetti2024/genome-assembly-metadata.csv"
+bad.replicons.file <- "../data/Maddamsetti2024/bad-replicons.csv"
+## singleton ARGs of every QC-passed genome (a superset of the File S3 genomes)
+singleton.cache <- file.path(out.dir, "singleton-ARG-proteins-QC-genomes.csv")
 
 ## name shown in the figures = file with Annotation_Accession and Annotation columns
 annotation.files <- c(
@@ -76,16 +93,22 @@ annotation.files <- c(
     "llama3.2:3b" = "results/runs/llama3.2_3b_temp0_seed1_rep1.csv",
     "mistral:7b" = "results/runs/mistral_7b_temp0_seed1_rep1.csv",
     "gemma3:4b" = "results/runs/gemma3_4b_temp0_seed1_rep1.csv",
-    "Claude keyword script" = "../data/gbk-annotation-table-annotated-by-claude.csv")
+    "Claude keyword script" = "results/claude_annotations/gbk-annotation-table-labeled-environment-category-claude-2026-12-10.csv")
 
-## lifestyle annotations of the same genomes (main lifestyle prompt unless noted)
+## lifestyle annotations (main lifestyle prompt unless noted), made on all
+## 25,221 genomes so that every QC-passed genome has one
 lifestyle.annotation.files <- c(
-    "llama3.2:3b, original prompt" = "results/runs/lifestyle_original_prompt_with_typos_llama3.2_3b_temp0_seed1_rep1.csv",
-    "llama3.2:3b" = "results/runs/lifestyle_main_prompt_llama3.2_3b_temp0_seed1_rep1.csv",
-    "mistral:7b" = "results/runs/lifestyle_main_prompt_mistral_7b_temp0_seed1_rep1.csv",
-    "gemma3:4b" = "results/runs/lifestyle_main_prompt_gemma3_4b_temp0_seed1_rep1.csv",
-    "llama3.2:3b, without species name" = "results/runs/lifestyle_prompt_no_species_llama3.2_3b_temp0_seed1_rep1.csv")
+    "llama3.2:3b, original prompt" = "results/runs/lifestyle_all_genomes_original_prompt_with_typos_llama3.2_3b_temp0_seed1_rep1.csv",
+    "llama3.2:3b" = "results/runs/lifestyle_all_genomes_main_prompt_llama3.2_3b_temp0_seed1_rep1.csv",
+    "mistral:7b" = "results/runs/lifestyle_all_genomes_main_prompt_mistral_7b_temp0_seed1_rep1.csv",
+    "gemma3:4b" = "results/runs/lifestyle_all_genomes_main_prompt_gemma3_4b_temp0_seed1_rep1.csv",
+    "llama3.2:3b, without species name" = "results/runs/lifestyle_all_genomes_prompt_no_species_llama3.2_3b_temp0_seed1_rep1.csv",
+    "Claude keyword script" = "results/claude_annotations/lifestyle-annotation-output-all-genomes-claude-2026-12-10.csv")
 lifestyle.main <- "llama3.2:3b"   # the lifestyle annotations are compared with this one
+## annotations shown in the lifestyle figures (all are in the tables and tests)
+lifestyle.figure.names <- setdiff(names(lifestyle.annotation.files), "llama3.2:3b, original prompt")
+annotation.files.reference <- annotation.files[["Maddamsetti et al. 2024"]]
+
 
 dir.create(out.dir, showWarnings = FALSE, recursive = TRUE)
 
@@ -133,7 +156,7 @@ read.gbk.annotation <- function(annotation.path, genomes) {
         read.csv(na.strings = "") %>%
         as_tibble() %>%
         select(Annotation_Accession, Annotation) %>%
-        ## only the genomes analyzed in Maddamsetti et al. 2024 (File S3).
+        ## only the analyzed (QC-passed) genomes.
         inner_join(genomes, by = "Annotation_Accession") %>%
         ## As in the original, genomes without a usable category are not
         ## analyzed: NA (not enough information) and NoAnnotation (no valid answer).
@@ -192,7 +215,9 @@ make.confint.figure.panel <- function(Table, category.order, title, x.min, x.max
         ## every panel in a row shares the same x-axis (from 0, or zoomed to the data).
         scale_x_continuous(limits = c(x.min, x.max), expand = expansion(mult = c(0, 0.02))) +
         scale_y_discrete(drop = FALSE) +
-        theme(plot.title = element_text(size = 9))
+        theme(plot.title = element_text(size = 9),
+              ## room on the right so the last x-axis label is not cut off
+              plot.margin = margin(5.5, 16, 5.5, 5.5))
 
     if (no.category.label)
         Fig.panel <- Fig.panel +
@@ -210,15 +235,77 @@ genomes <- read.csv(genomes.file, na.strings = "") %>%
     as_tibble() %>%
     select(Annotation_Accession, Organism, Strain, Genus)
 
-annotations <- map(annotation.files, read.gbk.annotation, genomes = genomes)
+## the genomes that passed quality control (as in ARG-duplication-analysis.R of
+## Maddamsetti et al. 2024), without the Hawkey et al. 2022 overlaps.
+Hawkey.overlaps <- c(
+    "GCF_016126855.1_ASM1612685v1", "GCF_015476295.1_ASM1547629v1", "GCF_015325925.1_ASM1532592v1",
+    "GCF_015999425.1_ASM1599942v1", "GCF_015999405.1_ASM1599940v1", "GCF_017584065.1_ASM1758406v1",
+    "GCF_904864465.1_INF298", "GCF_904864595.1_INF333", "GCF_904866485.1_KSB1_1H", "GCF_904863335.1_KSB1_5B",
+    "GCF_904863225.1_KSB1_6J", "GCF_904866475.1_KSB2_9B", "GCF_904863435.1_KSB1_1B")
+qc.genomes <- read.csv(genome.metadata.file) %>%
+    as_tibble() %>%
+    select(Annotation_Accession) %>%
+    anti_join(read.csv(bad.replicons.file), by = "Annotation_Accession") %>%
+    filter(!(Annotation_Accession %in% Hawkey.overlaps))
+## check: File S3 is exactly the QC-passed genomes with a reference category.
+stopifnot(all(genomes$Annotation_Accession %in% qc.genomes$Annotation_Accession))
+cat("Genomes passing QC, without Hawkey et al. 2022 overlaps:", nrow(qc.genomes),
+    "(File S3:", nrow(genomes), ")\n")
 
-cat("Genomes analyzed per annotation (out of", nrow(genomes), "):\n")
-print(map_int(annotations, nrow))
+## Number of analyzed genomes per annotation, and how many are not in File S3
+## (genomes the reference labels NA but this annotation gives a category).
+## Supplementary table: number of QC-passed genomes in each category for each
+## annotation (columns), including the genomes not analyzed (NA, NoAnnotation),
+## the number analyzed, and how many of those Maddamsetti et al. 2024 labels NA
+## (the analyzed genomes that are not in File S3).
+category.count.table <- function(annotation.files, category.order, out.file) {
+    labels <- imap(annotation.files, function(path, name)
+        read.csv(path, na.strings = "") %>%
+            as_tibble() %>%
+            select(Annotation_Accession, Annotation) %>%
+            inner_join(qc.genomes, by = "Annotation_Accession") %>%
+            mutate(Annotation = replace_na(Annotation, "NoAnnotation")))
+    reference.NA <- read.csv(annotation.files.reference, na.strings = "") %>%
+        filter(Annotation == "NA") %>%
+        pull(Annotation_Accession)
+    rows <- c(category.order, "NA", "NoAnnotation")
+    counts <- map_dfc(labels, function(x) {
+        n <- table(factor(x$Annotation, levels = rows))
+        analyzed <- x %>% filter(!(Annotation %in% c("NA", "NoAnnotation")))
+        c(as.integer(n), nrow(analyzed),
+          sum(analyzed$Annotation_Accession %in% reference.NA), nrow(x))
+    })
+    table.out <- bind_cols(
+        tibble(Category = c(rows[seq_along(category.order)], "NA (not analyzed)",
+                            "NoAnnotation (no valid answer; not analyzed)", "Analyzed (total of the categories)",
+                            "Analyzed genomes labeled NA by Maddamsetti et al. 2024", "QC-passed genomes annotated")),
+        counts)
+    write.csv(table.out, file.path(out.dir, out.file), row.names = FALSE)
+    cat("\nGenomes per category (", out.file, "):\n", sep = "")
+    print(as.data.frame(table.out))
+    table.out
+}
+
+report.genomes <- function(annotations) {
+    counts <- map_dfr(annotations, ~ tibble(analyzed = nrow(.x),
+                                            in_File_S3 = sum(.x$Annotation_Accession %in% genomes$Annotation_Accession),
+                                            not_in_File_S3 = analyzed - in_File_S3), .id = "annotation")
+    print(as.data.frame(counts))
+    counts
+}
+
+annotations <- map(annotation.files, read.gbk.annotation, genomes = qc.genomes)
+cat("Genomes analyzed per annotation (of", nrow(qc.genomes), "QC-passed genomes):\n")
+genome.counts <- report.genomes(annotations)
+write.csv(genome.counts, file.path(out.dir, "genomes-analyzed-per-annotation.csv"), row.names = FALSE)
+## check: for the reference, the analyzed genomes are exactly File S3.
+stopifnot(setequal(annotations[["Maddamsetti et al. 2024"]]$Annotation_Accession, genomes$Annotation_Accession))
 
 ## Agreement of each annotation with Maddamsetti et al. 2024, on the genomes
 ## that both annotate (agreement.with is defined further down, so call it there).
 ## Categories are always shown in the order of their size in Maddamsetti et al. 2024.
 category.order <- make.isolate.totals.col(annotations[["Maddamsetti et al. 2024"]])$Annotation
+category.counts <- category.count.table(annotation.files, category.order, "TableS-genomes-per-category.csv")
 
 ## Duplicated proteins (no annotation yet).
 duplicate.proteins <- data.table::fread(duplicate.proteins.file, drop = "sequence") %>%
@@ -232,12 +319,12 @@ if (file.exists(singleton.cache)) {
     singleton.ARGs <- data.table::fread(singleton.cache) %>% as_tibble()
 } else {
     ## all-proteins.csv is too large (36 GB) to load at once, so keep only the
-    ## singleton ARGs of the analyzed genomes, one chunk of rows at a time.
+    ## singleton ARGs of the QC-passed genomes, one chunk of rows at a time.
     ## THIS STEP IS SLOW.
     keep.singleton.ARGs <- function(chunk, pos) {
         chunk %>%
             filter(count == 1,
-                   Annotation_Accession %in% genomes$Annotation_Accession,
+                   Annotation_Accession %in% qc.genomes$Annotation_Accession,
                    stri_detect_regex(product, antibiotic.keywords))
     }
     singleton.ARGs <- readr::read_csv_chunked(
@@ -429,6 +516,59 @@ ggsave(file.path(out.dir, paste0("Fig2-controls-all-annotations", suffix, ".pdf"
 }
 
 
+## Figure 5 (environment) and Figure 6 (lifestyle): alluvial plots of how the
+## genomes in each category of a reference annotation are labelled by each
+## other annotation, for all QC-passed genomes (NA and NoAnnotation included,
+## as categories of their own). Flows are coloured by the reference category;
+## strata are in the same order on both axes (by size in the reference, then NA).
+read.raw.labels <- function(path)
+    read.csv(path, na.strings = "") %>%
+        as_tibble() %>%
+        select(Annotation_Accession, Annotation) %>%
+        inner_join(qc.genomes, by = "Annotation_Accession") %>%
+        mutate(Annotation = replace_na(Annotation, "NoAnnotation"))
+make.alluvial.panel <- function(files, reference.name, name, levels, colors, prefix) {
+    flows <- read.raw.labels(files[[reference.name]]) %>%
+        inner_join(read.raw.labels(files[[name]]), by = "Annotation_Accession",
+                   suffix = c(".ref", ".new")) %>%
+        count(Reference = factor(Annotation.ref, levels = levels),
+              New = factor(Annotation.new, levels = levels), name = "Count")
+    agree <- sum(flows$Count[as.character(flows$Reference) == as.character(flows$New)]) / sum(flows$Count)
+    write.csv(flows, file.path(out.dir, paste0(prefix, "-alluvial-source-data-",
+                                               gsub("[^A-Za-z0-9.]+", "_", name), ".csv")), row.names = FALSE)
+    ## wide strata so the longest category names fit inside them
+    stratum.width <- 1/3.2
+    ggplot(flows, aes(y = Count, axis1 = Reference, axis2 = New)) +
+        geom_alluvium(aes(fill = Reference), width = stratum.width, alpha = 0.75, knot.pos = 0.4) +
+        geom_stratum(width = stratum.width, fill = "grey95", color = "grey40", linewidth = 0.2) +
+        geom_text(stat = "stratum", size = 2.4,
+                  aes(label = ifelse(after_stat(count) >= 150, as.character(after_stat(stratum)), ""))) +
+        scale_x_discrete(limits = c(reference.name, name), labels = function(x) str_wrap(x, 22),
+                         expand = c(0.2, 0.2)) +
+        scale_fill_manual(values = colors, drop = FALSE) +
+        scale_y_continuous(labels = scales::comma) +
+        ylab("Genomes") +
+        ggtitle(sprintf("%s\n(n = %s QC-passed genomes; %.1f%% same label)", name,
+                        format(sum(flows$Count), big.mark = ","), 100 * agree)) +
+        theme_minimal() +
+        theme(plot.title = element_text(size = 9), panel.grid = element_blank(),
+              axis.text.x = element_text(size = 9, color = "black"), legend.position = "none")
+}
+make.alluvial.figure <- function(files, reference.name, levels, colors, prefix, out.file) {
+    panels <- map(setdiff(names(files), reference.name), make.alluvial.panel,
+                  files = files, reference.name = reference.name, levels = levels,
+                  colors = colors, prefix = prefix)
+    ## no legend: each flow has the colour of its (labelled) reference stratum.
+    fig <- plot_grid(plotlist = panels, nrow = 1, labels = LETTERS[seq_along(panels)])
+    ggsave(file.path(out.dir, out.file), fig, height = 10, width = 5 * length(panels))
+}
+alluvial.levels <- c(category.order, "NA", "NoAnnotation")
+## 12 categories: ColorBrewer Paired; NA and NoAnnotation in greys.
+alluvial.colors <- setNames(c(RColorBrewer::brewer.pal(12, "Paired"), "grey60", "grey30"), alluvial.levels)
+make.alluvial.figure(annotation.files, "Maddamsetti et al. 2024", alluvial.levels, alluvial.colors,
+                     "Fig5", "Fig5-alluvial-environment-annotations.pdf")
+
+
 ################################################################################
 ## Lifestyle annotations (Pathogen, Commensal, Environmental, Endosymbiont) of
 ## the same genomes. There are no reference labels for lifestyle, so the
@@ -437,14 +577,25 @@ ggsave(file.path(out.dir, paste0("Fig2-controls-all-annotations", suffix, ".pdf"
 ## Too few categories (4) for a meaningful correlation of effect sizes.
 
 cat("\n==================== LIFESTYLE ANNOTATIONS ====================\n")
-lifestyle.annotations <- map(lifestyle.annotation.files, read.gbk.annotation, genomes = genomes)
-cat("Genomes analyzed per lifestyle annotation (out of", nrow(genomes), "):\n")
-print(map_int(lifestyle.annotations, nrow))
+lifestyle.annotations <- map(lifestyle.annotation.files, read.gbk.annotation, genomes = qc.genomes)
+cat("Genomes analyzed per lifestyle annotation (of", nrow(qc.genomes), "QC-passed genomes):\n")
+lifestyle.genome.counts <- report.genomes(lifestyle.annotations)
+write.csv(lifestyle.genome.counts, file.path(out.dir, "lifestyle-genomes-analyzed-per-annotation.csv"), row.names = FALSE)
 lifestyle.agreement <- agreement.with(lifestyle.annotations, lifestyle.main,
                                       "lifestyle-agreement-with-llama3.2-main-prompt.csv")
 
 ## Categories in the order of their size in the llama3.2:3b main-prompt annotation.
 lifestyle.order <- make.isolate.totals.col(lifestyle.annotations[[lifestyle.main]])$Annotation
+lifestyle.category.counts <- category.count.table(lifestyle.annotation.files, lifestyle.order,
+                                                  "lifestyle-TableS-genomes-per-category.csv")
+
+## Figure 6: alluvial plots from the llama3.2:3b (main prompt) lifestyle labels
+## to each other lifestyle annotation (there are no reference lifestyle labels).
+lifestyle.alluvial.levels <- c(lifestyle.order, "NA", "NoAnnotation")
+lifestyle.alluvial.colors <- setNames(c(RColorBrewer::brewer.pal(length(lifestyle.order), "Set1"),
+                                        "grey60", "grey30"), lifestyle.alluvial.levels)
+make.alluvial.figure(lifestyle.annotation.files[lifestyle.figure.names], lifestyle.main, lifestyle.alluvial.levels,
+                     lifestyle.alluvial.colors, "Fig6", "Fig6-alluvial-lifestyle-annotations.pdf")
 
 lifestyle.tables <- make.tables(lifestyle.annotations)
 lifestyle.category.tests <- run.tests(lifestyle.tables, prefix = "lifestyle-")
@@ -453,14 +604,15 @@ write.source.data(lifestyle.tables, prefix = "lifestyle-")
 ## Figure 3: duplicated ARGs per lifestyle category, for every lifestyle annotation.
 for (from.zero in c(TRUE, FALSE)) {
 suffix <- if (from.zero) "" else "-zoomed"
-Fig3 <- make.figure.row(lifestyle.tables, "S1", "D-ARGs", lifestyle.order, from.zero)
-ggsave(file.path(out.dir, paste0("Fig3-D-ARGs-lifestyle", suffix, ".pdf")), Fig3, height = 2.8, width = 16)
+Fig3 <- make.figure.row(lifestyle.tables[lifestyle.figure.names], "S1", "D-ARGs", lifestyle.order, from.zero)
+ggsave(file.path(out.dir, paste0("Fig3-D-ARGs-lifestyle", suffix, ".pdf")), Fig3, height = 2.8, width = 3.2 * length(lifestyle.figure.names))
 
 ## Figure 4: lifestyle controls. All duplicated genes and singleton ARGs.
-Fig4 <- plot_grid(make.figure.row(lifestyle.tables, "S3", "All D-genes", lifestyle.order, from.zero),
-                  make.figure.row(lifestyle.tables, "S2", "S-ARGs", lifestyle.order, from.zero),
+Fig4 <- plot_grid(make.figure.row(lifestyle.tables[lifestyle.figure.names], "S3", "All D-genes", lifestyle.order, from.zero),
+                  make.figure.row(lifestyle.tables[lifestyle.figure.names], "S2", "S-ARGs", lifestyle.order, from.zero),
                   labels = c("A", "B"), nrow = 2)
-ggsave(file.path(out.dir, paste0("Fig4-controls-lifestyle", suffix, ".pdf")), Fig4, height = 5.6, width = 16)
+ggsave(file.path(out.dir, paste0("Fig4-controls-lifestyle", suffix, ".pdf")), Fig4, height = 5.6, width = 3.2 * length(lifestyle.figure.names))
 }
+
 
 cat("\nFigures and Source Data written to", out.dir, "\n")

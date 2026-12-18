@@ -81,9 +81,9 @@ out.dir <- "results/ARG_analysis"
 ## (genome-assembly-metadata.csv), minus genomes in which a plasmid is longer
 ## than the chromosome (bad-replicons.csv), minus the genomes that overlap the
 ## Hawkey et al. 2022 clinical validation data. File S3 is these genomes with an
-## environment category; the analysis uses all QC-passed genomes.
-genome.metadata.file <- "../data/Maddamsetti2024/genome-assembly-metadata.csv"
-bad.replicons.file <- "../data/Maddamsetti2024/bad-replicons.csv"
+## environment category; the analysis uses all QC-passed genomes, listed in
+## data/qc-passed-genomes.csv by paper/make_qc_genome_list.py.
+qc.genomes.file <- "../data/qc-passed-genomes.csv"
 ## singleton ARGs of every QC-passed genome (a superset of the File S3 genomes)
 singleton.cache <- file.path(out.dir, "singleton-ARG-proteins-QC-genomes.csv")
 
@@ -200,8 +200,20 @@ make.isolate.table <- function(gbk.annotation, proteins, count.column) {
 }
 
 
+## Background colours for category labels: the alluvial colours as they look
+## in the flows (alpha 0.75 on white), with black or white text for contrast.
+label.fills <- function(colors, alpha = 0.75) {
+    rgb <- col2rgb(colors) / 255
+    setNames(rgb(t(alpha * rgb + (1 - alpha))), names(colors))
+}
+label.text.colors <- function(fills) {
+    rgb <- col2rgb(fills) / 255
+    luminance <- colSums(c(0.2126, 0.7152, 0.0722) * rgb)
+    setNames(ifelse(luminance < 0.45, "white", "black"), names(fills))
+}
+
 make.confint.figure.panel <- function(Table, category.order, title, x.min, x.max,
-                                      no.category.label = FALSE) {
+                                      no.category.label = FALSE, subtitle = NULL) {
     Fig.panel <- Table %>%
         mutate(Annotation = factor(Annotation, levels = rev(category.order))) %>%
         ggplot(aes(y = Annotation, x = p)) +
@@ -209,7 +221,7 @@ make.confint.figure.panel <- function(Table, category.order, title, x.min, x.max
         ylab("") +
         xlab("Proportion of Isolates") +
         theme_classic() +
-        ggtitle(title) +
+        ggtitle(title, subtitle) +
         ## plot CIs.
         geom_errorbar(aes(xmin=Left,xmax=Right), width=0.2, linewidth=0.2, orientation = "y") +
         ## every panel in a row shares the same x-axis (from 0, or zoomed to the data).
@@ -235,21 +247,16 @@ genomes <- read.csv(genomes.file, na.strings = "") %>%
     as_tibble() %>%
     select(Annotation_Accession, Organism, Strain, Genus)
 
-## the genomes that passed quality control (as in ARG-duplication-analysis.R of
-## Maddamsetti et al. 2024), without the Hawkey et al. 2022 overlaps.
-Hawkey.overlaps <- c(
-    "GCF_016126855.1_ASM1612685v1", "GCF_015476295.1_ASM1547629v1", "GCF_015325925.1_ASM1532592v1",
-    "GCF_015999425.1_ASM1599942v1", "GCF_015999405.1_ASM1599940v1", "GCF_017584065.1_ASM1758406v1",
-    "GCF_904864465.1_INF298", "GCF_904864595.1_INF333", "GCF_904866485.1_KSB1_1H", "GCF_904863335.1_KSB1_5B",
-    "GCF_904863225.1_KSB1_6J", "GCF_904866475.1_KSB2_9B", "GCF_904863435.1_KSB1_1B")
-qc.genomes <- read.csv(genome.metadata.file) %>%
+## QC-passed genomes, rebuilt from genome-assembly-metadata.csv and
+## bad-replicons.csv minus the 13 Hawkey et al. 2022 overlaps, and restricted to
+## the 25,221 annotated genomes (made by paper/make_qc_genome_list.py). Every
+## analysis, metric and figure in the paper uses only these genomes.
+qc.genomes <- read.csv(qc.genomes.file) %>%
     as_tibble() %>%
-    select(Annotation_Accession) %>%
-    anti_join(read.csv(bad.replicons.file), by = "Annotation_Accession") %>%
-    filter(!(Annotation_Accession %in% Hawkey.overlaps))
+    select(Annotation_Accession)
 ## check: File S3 is exactly the QC-passed genomes with a reference category.
 stopifnot(all(genomes$Annotation_Accession %in% qc.genomes$Annotation_Accession))
-cat("Genomes passing QC, without Hawkey et al. 2022 overlaps:", nrow(qc.genomes),
+cat("Annotated genomes passing QC, without Hawkey et al. 2022 overlaps:", nrow(qc.genomes),
     "(File S3:", nrow(genomes), ")\n")
 
 ## Number of analyzed genomes per annotation, and how many are not in File S3
@@ -447,22 +454,41 @@ agreement.with <- function(annotations, reference.name, out.file) {
 ## One row of panels (one per annotation) for one feature; all panels share
 ## the same x-axis, starting at 0 (from.zero = TRUE) or zoomed to the range of
 ## the confidence intervals, so small differences near 1 are visible.
-make.figure.row <- function(tables, t, what, category.order, from.zero = TRUE) {
+## x-axis limits covering the confidence intervals of table t in every table.
+x.limits <- function(tables, t, from.zero = TRUE) {
     lo <- min(map_dbl(tables, ~ min(.x[[t]]$Left)))
     hi <- max(map_dbl(tables, ~ max(.x[[t]]$Right)))
-    if (from.zero) {
-        x.min <- 0
-        x.max <- min(1, hi * 1.05)
-    } else {
-        pad <- 0.05 * (hi - lo)
-        x.min <- max(0, lo - pad)
-        x.max <- min(1, hi + pad)
-    }
+    if (from.zero) return(c(0, min(1, hi * 1.05)))
+    pad <- 0.05 * (hi - lo)
+    c(max(0, lo - pad), min(1, hi + pad))
+}
+## Text of the main figures: the same sizes as in the alluvial plots, and
+## headers with the annotation's name in bold (title) above plain lines (subtitle).
+main.text.theme <- theme(plot.title = element_text(size = 12, face = "bold"),
+                         plot.subtitle = element_text(size = 12),
+                         axis.text.y = element_text(size = 11, color = "black"),
+                         axis.text.x = element_text(size = 11), axis.title.x = element_text(size = 13))
+
+## x.lim: the x-axis limits; by default those covering every panel of the row.
+## text.theme: added to every panel (e.g. main.text.theme).
+## display.names: if given (one per table), each header is the name as title,
+## with `what` and n below it as subtitle (the main figures' headers).
+make.figure.row <- function(tables, t, what, category.order, from.zero = TRUE,
+                            x.lim = x.limits(tables, t, from.zero), text.theme = theme(),
+                            display.names = NULL) {
+    x.min <- x.lim[1]
+    x.max <- x.lim[2]
     panels <- imap(tables, function(tab, name) {
-        n <- sum(tab[[t]]$total_isolates)
-        make.confint.figure.panel(tab[[t]], category.order,
-                                  paste0(what, "\n", name, "\n(n = ", format(n, big.mark = ","), " genomes)"), x.min, x.max,
-                                  no.category.label = FALSE)
+        n <- paste0("(n = ", format(sum(tab[[t]]$total_isolates), big.mark = ","), " genomes)")
+        if (is.null(display.names)) {
+            title <- paste0(what, "\n", name, "\n", n)
+            subtitle <- NULL
+        } else {
+            title <- display.names[[match(name, names(tables))]]
+            subtitle <- paste0(what, "\n", n)
+        }
+        make.confint.figure.panel(tab[[t]], category.order, title, x.min, x.max,
+                                  no.category.label = FALSE, subtitle = subtitle) + text.theme
     })
     plot_grid(plotlist = panels, nrow = 1)
 }
@@ -527,7 +553,42 @@ read.raw.labels <- function(path)
         select(Annotation_Accession, Annotation) %>%
         inner_join(qc.genomes, by = "Annotation_Accession") %>%
         mutate(Annotation = replace_na(Annotation, "NoAnnotation"))
-make.alluvial.panel <- function(files, reference.name, name, levels, colors, prefix) {
+## Label positions for the strata of one alluvial axis. ggalluvial stacks the
+## strata with the first factor level on top; each label starts at the centre
+## of its stratum. Labels closer than `gap` (a fraction of all genomes) are
+## merged into groups spaced `gap` apart, each centred on the mean of its
+## strata's centres, until no groups overlap; then kept within the axis.
+## Strata whose label moved, or that are thinner than the gap, get a leader line.
+alluvial.labels <- function(strata, counts, edge, side, gap = 0.045) {
+    sizes <- tapply(counts, strata, sum)
+    sizes <- sizes[!is.na(sizes) & sizes > 0]
+    total <- sum(sizes)
+    top <- total - c(0, head(cumsum(sizes), -1))
+    center <- top - sizes / 2
+    gap <- gap * total
+    group <- seq_along(center)   # labels of a group are consecutive strata
+    place <- function(group) {
+        unlist(map(unique(group), function(g) {
+            idx <- which(group == g)
+            mean(center[idx]) + gap * ((length(idx) - 1) / 2 - seq_along(idx) + 1)
+        }))
+    }
+    repeat {
+        y <- place(group)
+        clash <- which(head(y, -1) - tail(y, -1) < gap - 1e-9 * total &
+                       head(group, -1) != tail(group, -1))
+        if (length(clash) == 0) break
+        group[group == group[clash[1] + 1]] <- group[clash[1]]
+    }
+    y <- y - max(0, y[1] - total) + max(0, -y[length(y)])
+    tibble(stratum = names(sizes), center = center, label.y = y, edge = edge, side = side,
+           leader = abs(y - center) > 1e-6 * total | sizes < gap)
+}
+## header: if given, the title (in place of the annotation's name and agreement),
+## with n as subtitle.
+## axis.names: if given, the names shown on the two axes (reference first), unwrapped.
+make.alluvial.panel <- function(files, reference.name, name, levels, colors, prefix, header = NULL,
+                                axis.names = NULL) {
     flows <- read.raw.labels(files[[reference.name]]) %>%
         inner_join(read.raw.labels(files[[name]]), by = "Annotation_Accession",
                    suffix = c(".ref", ".new")) %>%
@@ -536,23 +597,45 @@ make.alluvial.panel <- function(files, reference.name, name, levels, colors, pre
     agree <- sum(flows$Count[as.character(flows$Reference) == as.character(flows$New)]) / sum(flows$Count)
     write.csv(flows, file.path(out.dir, paste0(prefix, "-alluvial-source-data-",
                                                gsub("[^A-Za-z0-9.]+", "_", name), ".csv")), row.names = FALSE)
-    ## wide strata so the longest category names fit inside them
-    stratum.width <- 1/3.2
+    ## narrow strata; the category names float beside them in one column (left
+    ## of the first axis, right-aligned; right of the second, left-aligned), and
+    ## small strata get a leader line. Annotation names are on top and bottom.
+    stratum.width <- 1/8
+    label.size <- 4   # mm, about 11 pt
+    labels <- bind_rows(alluvial.labels(flows$Reference, flows$Count, 1 - stratum.width / 2, -1),
+                        alluvial.labels(flows$New, flows$Count, 2 + stratum.width / 2, 1))
     ggplot(flows, aes(y = Count, axis1 = Reference, axis2 = New)) +
         geom_alluvium(aes(fill = Reference), width = stratum.width, alpha = 0.75, knot.pos = 0.4) +
         geom_stratum(width = stratum.width, fill = "grey95", color = "grey40", linewidth = 0.2) +
-        geom_text(stat = "stratum", size = 2.4,
-                  aes(label = ifelse(after_stat(count) >= 150, as.character(after_stat(stratum)), ""))) +
-        scale_x_discrete(limits = c(reference.name, name), labels = function(x) str_wrap(x, 22),
-                         expand = c(0.2, 0.2)) +
+        geom_segment(data = filter(labels, leader), inherit.aes = FALSE, linewidth = 0.2, color = "grey40",
+                     aes(x = edge, xend = edge + side * 0.09, y = center, yend = label.y)) +
+        geom_label(data = labels, inherit.aes = FALSE, size = label.size,
+                   border.colour = NA, label.padding = unit(2, "pt"),
+                   aes(x = edge + side * 0.105, y = label.y, label = stratum,
+                       hjust = (1 - side) / 2, fill = I(label.fills(colors)[stratum]),
+                       colour = I(label.text.colors(label.fills(colors))[stratum]))) +
+        scale_x_discrete(limits = c(reference.name, name),
+                         labels = if (is.null(axis.names)) function(x) str_wrap(x, 22) else axis.names,
+                         expand = expansion(add = 0.75)) +
+        guides(x.sec = guide_axis()) +
         scale_fill_manual(values = colors, drop = FALSE) +
-        scale_y_continuous(labels = scales::comma) +
+        ## little padding above and below the strata, so the annotation names
+        ## (on the x-axes, top and bottom) sit right against them
+        scale_y_continuous(labels = scales::comma, expand = expansion(mult = 0.005)) +
         ylab("Genomes") +
-        ggtitle(sprintf("%s\n(n = %s QC-passed genomes; %.1f%% same label)", name,
-                        format(sum(flows$Count), big.mark = ","), 100 * agree)) +
+        (if (is.null(header))
+             ggtitle(sprintf("%s\n(n = %s genomes; %.1f%% same label)", name,
+                             format(sum(flows$Count), big.mark = ","), 100 * agree))
+         else
+             ggtitle(header, sprintf("(n = %s genomes)", format(sum(flows$Count), big.mark = ",")))) +
         theme_minimal() +
-        theme(plot.title = element_text(size = 9), panel.grid = element_blank(),
-              axis.text.x = element_text(size = 9, color = "black"), legend.position = "none")
+        theme(plot.title = element_text(size = 12), panel.grid = element_blank(),
+              axis.title.x = element_blank(), axis.title.x.top = element_blank(),
+              axis.text.x = element_text(size = 13, color = "black", margin = margin(t = 1)),
+              axis.text.x.top = element_text(size = 13, color = "black", margin = margin(b = 1)),
+              axis.ticks.length.x = unit(0, "pt"),
+              axis.text.y = element_text(size = 11), axis.title.y = element_text(size = 13),
+              legend.position = "none")
 }
 make.alluvial.figure <- function(files, reference.name, levels, colors, prefix, out.file) {
     panels <- map(setdiff(names(files), reference.name), make.alluvial.panel,
@@ -560,13 +643,99 @@ make.alluvial.figure <- function(files, reference.name, levels, colors, prefix, 
                   colors = colors, prefix = prefix)
     ## no legend: each flow has the colour of its (labelled) reference stratum.
     fig <- plot_grid(plotlist = panels, nrow = 1, labels = LETTERS[seq_along(panels)])
-    ggsave(file.path(out.dir, out.file), fig, height = 10, width = 5 * length(panels))
+    ggsave(file.path(out.dir, out.file), fig, height = 10, width = 6 * length(panels))
 }
 alluvial.levels <- c(category.order, "NA", "NoAnnotation")
-## 12 categories: ColorBrewer Paired; NA and NoAnnotation in greys.
-alluvial.colors <- setNames(c(RColorBrewer::brewer.pal(12, "Paired"), "grey60", "grey30"), alluvial.levels)
+## 12 categories, in order of size: CARTO "Safe" (designed for colour-blind
+## readers), with its grey replaced by Okabe-Ito orange so that it is not
+## confused with NA; NA and NoAnnotation in light greys. Other palettes are
+## compared below (results/ARG_analysis/palettes/).
+na.greys <- c("NA" = "#D9D9D9", "NoAnnotation" = "#A6A6A6")
+by.size <- function(colors) c(setNames(colors, category.order), na.greys)
+alluvial.colors <- by.size(c("#88CCEE", "#CC6677", "#DDCC77", "#117733", "#332288", "#AA4499",
+                             "#44AA99", "#999933", "#882255", "#661100", "#6699CC", "#E69F00"))
 make.alluvial.figure(annotation.files, "Maddamsetti et al. 2024", alluvial.levels, alluvial.colors,
                      "Fig5", "Fig5-alluvial-environment-annotations.pdf")
+
+## Main Figure 1, laid out like Figure 1 of the preprint but without the
+## lifestyle annotation: (A) the alluvial plot of Figure 5A (Maddamsetti et al.
+## 2024 -> llama3.2:3b), above (B, C) the D-ARG panels of Figure 1 for those two
+## annotations, on a shared x-axis from 0.
+main.llm <- "llama3.2:3b"
+main.names <- c("Maddamsetti et al. 2024", main.llm)
+main.display.names <- c("Maddamsetti et al. 2024" = "Maddamsetti et al. 2024", "llama3.2:3b" = "Llama 3.2")
+main.hi <- max(map_dbl(tables[main.names], ~ max(.x$S1$Right)))
+make.main.fig1 <- function(colors) {
+    main.alluvial <- make.alluvial.panel(annotation.files, "Maddamsetti et al. 2024", main.llm,
+                                         alluvial.levels, colors, "Fig5",
+                                         header = "Llama 3.2 reannotation",
+                                         axis.names = main.display.names[main.names]) +
+        theme(plot.title = element_text(size = 12, face = "bold"), plot.subtitle = element_text(size = 12),
+              ## annotation names in bold, a little larger than the category labels
+              axis.text.x = element_text(size = 13, color = "black", face = "bold", margin = margin(t = 1)),
+              axis.text.x.top = element_text(size = 13, color = "black", face = "bold", margin = margin(b = 1)),
+              ## more space between panel A and panels B, C
+              plot.margin = margin(5.5, 5.5, 24, 5.5))
+    main.dargs <- map(main.names, function(name) {
+        tab <- tables[[name]]$S1
+        make.confint.figure.panel(tab, category.order,
+                                  title = main.display.names[[name]],
+                                  subtitle = paste0("Duplicated ARGs\n(n = ",
+                                         format(sum(tab$total_isolates), big.mark = ","), " genomes)"),
+                                  0, min(1, main.hi * 1.05)) +
+            main.text.theme   # text the same size as in the alluvial plot (panel A)
+    })
+    plot_grid(main.alluvial,
+              plot_grid(plotlist = main.dargs, nrow = 1, labels = c("B", "C")),
+              labels = c("A", ""), ncol = 1, rel_heights = c(1.9, 1))
+}
+ggsave(file.path(out.dir, "MainFig1-environment-annotation.pdf"), make.main.fig1(alluvial.colors),
+       height = 11, width = 8)
+
+## Alternative colour palettes for Main Figure 1, in results/ARG_analysis/palettes/,
+## with a swatch sheet that simulates how each looks with colour-vision
+## deficiencies (colorspace). No palette keeps 12 categories fully distinct for
+## every kind of colour blindness; the category labels carry the names.
+## NA and NoAnnotation are light greys, as in the main figures.
+palette.dir <- file.path(out.dir, "palettes")
+dir.create(palette.dir, showWarnings = FALSE)
+alt.palettes <- list(
+    ## ColorBrewer "Paired" (the palette used before CARTO Safe)
+    "paired" = by.size(RColorBrewer::brewer.pal(12, "Paired")),
+    ## Paul Tol "muted" (9 colours) plus three from Tol "light"
+    "tol-muted" = by.size(c("#332288", "#88CCEE", "#44AA99", "#117733", "#999933", "#DDCC77",
+                            "#CC6677", "#882255", "#AA4499", "#EE8866", "#BBCC33", "#77AADD")),
+    ## grouped by ecology, from Okabe-Ito hues: human-associated warm colours,
+    ## hosts green, water blue, earth brown
+    "grouped" = c("Humans" = "#D55E00", "Livestock" = "#E69F00", "Food" = "#F0E442",
+                  "Anthropogenic" = "#CC79A7", "Animals" = "#009E73", "Plants" = "#8FD175",
+                  "Agriculture" = "#3B7A2A", "Freshwater" = "#56B4E9", "Marine" = "#0072B2",
+                  "Soil" = "#8C510A", "Sediment" = "#BF812D", "Terrestrial" = "#DFC27D", na.greys),
+    ## viridis (perceptually uniform, readable in every colour-vision deficiency),
+    ## so neighbouring strata get neighbouring colours
+    "viridis" = by.size(viridisLite::viridis(12, end = 0.95)))
+iwalk(alt.palettes, function(colors, name)
+    ggsave(file.path(palette.dir, paste0("MainFig1-palette-", name, ".pdf")),
+           make.main.fig1(colors), height = 11, width = 8))
+swatches <- imap_dfr(c(list("current (CARTO Safe)" = alluvial.colors), alt.palettes), function(colors, name) {
+    colors <- colors[category.order]
+    map_dfr(c("normal vision" = identity, "deuteranopia" = colorspace::deutan,
+              "protanopia" = colorspace::protan, "tritanopia" = colorspace::tritan),
+            ~ tibble(category = factor(category.order, levels = category.order), color = .x(colors)),
+            .id = "vision") %>%
+        mutate(palette = name)
+}) %>% mutate(vision = factor(vision, levels = c("normal vision", "deuteranopia", "protanopia", "tritanopia")),
+              palette = factor(palette, levels = unique(palette)))
+palette.swatches <- ggplot(swatches, aes(x = category, y = vision, fill = color)) +
+    geom_tile(color = "white", linewidth = 0.5) +
+    scale_fill_identity() +
+    scale_y_discrete(limits = rev) +
+    facet_wrap(~ palette, ncol = 1) +
+    labs(x = NULL, y = NULL) +
+    theme_minimal() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1), panel.grid = element_blank(),
+          strip.text = element_text(size = 11, hjust = 0))
+ggsave(file.path(palette.dir, "palette-swatches.pdf"), palette.swatches, height = 11, width = 8)
 
 
 ################################################################################
@@ -612,6 +781,39 @@ Fig4 <- plot_grid(make.figure.row(lifestyle.tables[lifestyle.figure.names], "S3"
                   make.figure.row(lifestyle.tables[lifestyle.figure.names], "S2", "S-ARGs", lifestyle.order, from.zero),
                   labels = c("A", "B"), nrow = 2)
 ggsave(file.path(out.dir, paste0("Fig4-controls-lifestyle", suffix, ".pdf")), Fig4, height = 5.6, width = 3.2 * length(lifestyle.figure.names))
+
+## Main Figure 2, laid out like Figure 2 of the preprint, but lettered down the
+## columns: all D-genes for Maddamsetti et al. 2024 (A, panel of Figure 2) and
+## for the llama3.2:3b lifestyle reannotation (B, panel of Figure 4) on the
+## left, and S-ARGs for the same (C, D) on the right.
+## Panels in the same column (A and C: D-genes; B and D: S-ARGs) share an
+## x-axis (from 0, or zoomed to the data of both).
+ref.tables <- tables["Maddamsetti et al. 2024"]
+llm.lifestyle.tables <- lifestyle.tables[lifestyle.main]
+ref.display.name <- "Maddamsetti et al. 2024"
+## Row heights (inches) that give each category the same height as in Main
+## Figure 1B, C (a 3.8-inch row for 12 categories, of which about 1.2 inches are
+## header and x-axis): 12 categories on top, 4 below; same width as Main Figure 1.
+main.fig2.rows <- c(3.8, 1.2 + 4 * (3.8 - 1.2) / 12)
+llm.display.name <- "Llama 3.2"
+both.tables <- c(ref.tables, llm.lifestyle.tables)
+dgenes.lim <- x.limits(both.tables, "S3", from.zero)
+sargs.lim <- x.limits(both.tables, "S2", from.zero)
+MainFig2 <- plot_grid(make.figure.row(ref.tables, "S3", "All duplicated genes", category.order, from.zero, dgenes.lim, main.text.theme, ref.display.name),
+                      make.figure.row(ref.tables, "S2", "Single-copy ARGs", category.order, from.zero, sargs.lim, main.text.theme, ref.display.name),
+                      make.figure.row(llm.lifestyle.tables, "S3", "All duplicated genes", lifestyle.order, from.zero, dgenes.lim, main.text.theme, llm.display.name),
+                      make.figure.row(llm.lifestyle.tables, "S2", "Single-copy ARGs", lifestyle.order, from.zero, sargs.lim, main.text.theme, llm.display.name),
+                      labels = c("A", "C", "B", "D"), nrow = 2, rel_heights = main.fig2.rows)
+ggsave(file.path(out.dir, paste0("MainFig2-controls", suffix, ".pdf")), MainFig2, height = sum(main.fig2.rows), width = 8)
+
+## The same, with one x-axis for all four panels.
+all.lim <- range(dgenes.lim, sargs.lim)
+MainFig2.shared <- plot_grid(make.figure.row(ref.tables, "S3", "All duplicated genes", category.order, from.zero, all.lim, main.text.theme, ref.display.name),
+                             make.figure.row(ref.tables, "S2", "Single-copy ARGs", category.order, from.zero, all.lim, main.text.theme, ref.display.name),
+                             make.figure.row(llm.lifestyle.tables, "S3", "All duplicated genes", lifestyle.order, from.zero, all.lim, main.text.theme, llm.display.name),
+                             make.figure.row(llm.lifestyle.tables, "S2", "Single-copy ARGs", lifestyle.order, from.zero, all.lim, main.text.theme, llm.display.name),
+                             labels = c("A", "C", "B", "D"), nrow = 2, rel_heights = main.fig2.rows)
+ggsave(file.path(out.dir, paste0("MainFig2-controls-shared-x", suffix, ".pdf")), MainFig2.shared, height = sum(main.fig2.rows), width = 8)
 }
 
 

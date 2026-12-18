@@ -3,11 +3,13 @@ analyze_mismatches.py: compare where llama3.2:3b, mistral:7b and gemma3:4b
 (main environment prompt, temperature 0) disagree with the reference labels.
 
 Usage (from the repository root):
-    python paper/analyze_mismatches.py [RUNS_DIR] [REFERENCE.csv] [OUTPUT.csv]
+    python paper/analyze_mismatches.py [RUNS_DIR] [REFERENCE.csv] [OUTPUT.csv] [GENOMES.csv]
 
 Defaults: runs in paper/results/runs/, reference data/maddamsetti2024-reference-labels.csv
 (Maddamsetti et al. 2024, made by paper/make_reference_labels.py), output
-paper/results/model_mismatch_analysis/model_comparison_per_genome_maddamsetti2024.csv.
+paper/results/model_mismatch_analysis/model_comparison_per_genome_maddamsetti2024.csv,
+genomes data/qc-passed-genomes.csv (the genomes that passed the QC of Maddamsetti
+et al. 2024; made by paper/make_qc_genome_list.py; "" for all genomes).
 
 Prints per-category recall/precision/F1 per model, each model's most common
 mismatches, how many models get each genome wrong (and whether they then agree
@@ -15,17 +17,20 @@ with each other), mismatches made by only one model, mismatches grouped by type,
 and the median Confidence of agreeing vs disagreeing labels. Writes one row per
 genome with the reference label and each model's label and confidence.
 """
-import csv, statistics, sys
+import csv, os, statistics, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from evaluate import QC_GENOMES, restrict  # noqa: E402
 from collections import Counter, defaultdict
 
 D = sys.argv[1] if len(sys.argv) > 1 else "paper/results/runs"
 REF = sys.argv[2] if len(sys.argv) > 2 else "data/maddamsetti2024-reference-labels.csv"
 OUT = sys.argv[3] if len(sys.argv) > 3 else "paper/results/model_mismatch_analysis/model_comparison_per_genome_maddamsetti2024.csv"
+GENOMES = sys.argv[4] if len(sys.argv) > 4 else QC_GENOMES
 models = {"llama3.2:3b": "llama3.2_3b_temp0_seed1_rep1.csv",
           "mistral:7b": "mistral_7b_temp0_seed1_rep1.csv",
           "gemma3:4b": "gemma3_4b_temp0_seed1_rep1.csv"}
 M = list(models)
-ref = {r["Annotation_Accession"]: r for r in csv.DictReader(open(REF, newline=""))}
+ref = restrict({r["Annotation_Accession"]: r for r in csv.DictReader(open(REF, newline=""))}, GENOMES)
 runs = {m: {r["Annotation_Accession"]: r for r in csv.DictReader(open(f"{D}/{f}", newline=""))} for m, f in models.items()}
 keys = [k for k in ref if all(k in runs[m] for m in M)]
 truth = {k: ("Anthropogenic" if ref[k]["Annotation"] == "Human-impacted" else ref[k]["Annotation"]) for k in keys}   # Maddamsetti 2024 calls it Human-impacted

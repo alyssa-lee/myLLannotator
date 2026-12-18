@@ -36,7 +36,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from evaluate import read_labels, run_name  # noqa: E402
+from evaluate import QC_GENOMES, read_labels, restrict, run_name  # noqa: E402
 
 ## Colors: two categorical slots (agrees, disagrees), surface, text and chart chrome.
 AGREE = "#2a78d6"
@@ -86,6 +86,7 @@ def main():
     p.add_argument("--own-scale", action="store_true", help="give each figure its own y-axis range")
     p.add_argument("--reference-name", default="reference labels",
                    help='how to name the reference in the figures (default: "reference labels")')
+    p.add_argument("--genomes", default=QC_GENOMES, help="only use the genomes listed in this CSV (Annotation_Accession column); empty string for all (default: %(default)s)")
     p.add_argument("--key", default="Annotation_Accession")
     p.add_argument("--ref-label", default="Annotation")
     p.add_argument("--pred-label", default="Annotation")
@@ -104,6 +105,7 @@ def main():
     labels = [f"{edges[i]:g}–{edges[i + 1]:g}" for i in range(n_bins)]
 
     ref_rows, _ = read_labels(args.reference, args.key, args.ref_label)
+    ref_rows = restrict(ref_rows, args.genomes, args.key)
     runs = {}
     for path in args.runs:
         rows, fields = read_labels(path, args.key, args.pred_label)

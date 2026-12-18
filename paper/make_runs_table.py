@@ -17,7 +17,8 @@ run that did not finish, and has no metadata file, is not listed). For each run:
 - where it ran: the host and GPU, from the SLURM job log when there is one;
 - for the environment annotation (input data/Maddamsetti2024/gbk-annotation-table.csv):
   agreement with the reference labels with a 95% Wilson interval, agreement
-  excluding NA, balanced accuracy (mean recall over categories) and Cohen's
+  on the genomes the reference does not label NA (a model NA there counts as a
+  disagreement), balanced accuracy (mean recall over categories) and Cohen's
   kappa, each with a 95% bootstrap interval, macro and weighted F1, and NA handling; for each category (NA first), the one-vs-rest confusion
   counts TP, FP, FN and TN with precision, recall and F1; and agreement with
   the main run
@@ -34,7 +35,15 @@ run that did not finish, and has no metadata file, is not listed). For each run:
   columns: model label, including NoAnnotation when it occurs) is written to
   confusion_matrices/ next to OUTPUT.csv, one CSV per run;
 - for the lifestyle annotation (no reference labels): the share of each label,
-  and agreement with the lifestyle main-prompt run.
+  and agreement with the lifestyle main-prompt run on all 25,221 genomes
+  (input data/lifestyle-annotation-input-all-genomes.csv). Runs on the
+  earlier 18,938-genome input (File S3 only) are listed as task
+  "lifestyle_FileS3_input".
+
+All metrics are computed on the genomes that passed the quality control of
+Maddamsetti et al. 2024 (data/qc-passed-genomes.csv, made by
+paper/make_qc_genome_list.py; --genomes "" uses every genome). The run
+statistics (n_genomes, n_valid, timing) describe the whole run.
 
 The reference defaults to data/maddamsetti2024-reference-labels.csv: the
 rules-based labels of Maddamsetti et al. 2024 (made by paper/make_reference_labels.py).
@@ -51,10 +60,11 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from evaluate import balanced_accuracy, bootstrap_cis, cohen_kappa, nanmean, per_class, read_labels, wilson_ci  # noqa: E402
+from evaluate import QC_GENOMES, balanced_accuracy, bootstrap_cis, cohen_kappa, nanmean, per_class, read_labels, restrict, wilson_ci  # noqa: E402
 
 ENV_INPUT = "gbk-annotation-table.csv"
-LIFE_INPUT = "lifestyle-annotation-input.csv"
+LIFE_INPUT = "lifestyle-annotation-input-all-genomes.csv"
+LIFE_INPUT_FILE_S3 = "lifestyle-annotation-input.csv"   # earlier runs on the File S3 genomes only
 ENV_CATS = ["Agriculture", "Animals", "Anthropogenic", "Food", "Freshwater", "Humans", "Livestock",
             "Marine", "NA", "Plants", "Sediment", "Soil", "Terrestrial"]
 LIFE_CATS = ["Pathogen", "Commensal", "Environmental", "Endosymbiont", "NA"]
@@ -102,6 +112,7 @@ def main():
     p.add_argument("output", help="CSV file to write")
     p.add_argument("--reference", default="data/maddamsetti2024-reference-labels.csv",
                    help="reference labels for the environment annotation (default: %(default)s)")
+    p.add_argument("--genomes", default=QC_GENOMES, help="only use the genomes listed in this CSV (Annotation_Accession column); empty string for all (default: %(default)s)")
     p.add_argument("--bootstrap", type=int, default=1000, help="bootstrap resamples for the kappa CI (default: 1000; 0 skips)")
     args = p.parse_args()
 
@@ -109,6 +120,7 @@ def main():
     if not metas:
         sys.exit(f"No *.run.json files under {args.runs_root}")
     ref, _ = read_labels(args.reference, "Annotation_Accession", "Annotation")
+    ref = restrict(ref, args.genomes)
     ref_lab = {k: r["Annotation"] for k, r in ref.items()}
 
     runs = []
@@ -117,7 +129,7 @@ def main():
         out = mpath[:-len(".run.json")]
         argv = meta["argv"]
         runs.append({"meta": meta, "out": out, "argv": argv, "config": argv[1], "input": argv[2],
-                     "labels": {k: r["Annotation"] for k, r in load(out).items()}})
+                     "labels": {k: r["Annotation"] for k, r in restrict(load(out), args.genomes).items()}})
 
     def is_main(r, input_name, config_name):
         g = r["meta"]["generation"]
@@ -134,7 +146,8 @@ def main():
         opts = g["options_sent"]
         job, host, gpu = slurm_info(r["out"])
         task = ("environment" if os.path.basename(r["input"]) == ENV_INPUT
-                else "lifestyle" if os.path.basename(r["input"]) == LIFE_INPUT else "other")
+                else "lifestyle" if os.path.basename(r["input"]) == LIFE_INPUT
+                else "lifestyle_FileS3_input" if os.path.basename(r["input"]) == LIFE_INPUT_FILE_S3 else "other")
         rep = re.search(r"_rep(\d+)\.csv$", r["out"])
         row = {
             "task": task,
@@ -176,6 +189,8 @@ def main():
             "model_memory_gb": fmt((res.get("ollama_server_loaded_model_memory") or {}).get("size_bytes", float("nan")) / 1e9, 2),
         }
         lab = r["labels"]
+        row["genomes_filter"] = args.genomes
+        row["n_genomes_evaluated"] = sum(k in ref_lab for k in lab) if task == "environment" else len(lab)
         if task == "environment":
             keys = [k for k in ref_lab if k in lab]
             t = [ref_lab[k] for k in keys]
@@ -183,7 +198,9 @@ def main():
             n = len(keys)
             c = sum(a == b for a, b in zip(t, q))
             lo, hi = wilson_ci(c, n)
-            ex = [(a, b) for a, b in zip(t, q) if a != "NA" and b != "NA"]
+            ## genomes the reference labels with a category (treated as the truth, so
+            ## the model's NA for such a genome counts as a disagreement)
+            ex = [(a, b) for a, b in zip(t, q) if a != "NA"]
             pc = {x["class"]: x for x in per_class(t, q, ENV_CATS)}
             real = [x for x in pc.values() if x["n_reference"]]
             cis = bootstrap_cis(t, q, args.bootstrap, {"kappa": cohen_kappa, "balanced_accuracy": balanced_accuracy})
@@ -231,7 +248,7 @@ def main():
                 m = [env_main["labels"][k] for k in keys]
                 row["agreement_with_main_run"] = fmt(sum(a == b for a, b in zip(m, q)) / n)
                 row["kappa_with_main_run"] = fmt(cohen_kappa(m, q))
-        elif task == "lifestyle":
+        elif task in ("lifestyle", "lifestyle_FileS3_input"):
             cnt = Counter(lab.values())
             for cat in LIFE_CATS:
                 row[f"share_{cat}"] = fmt(cnt[cat] / len(lab))
@@ -245,7 +262,7 @@ def main():
         print(f"{task:12} {row['model']:12} {os.path.basename(r['config']):52} temp {row['temperature']} seed {row['seed']} "
               f"rep {row['repeat']}  agreement {row.get('agreement', '-')}", file=sys.stderr)
 
-    order = {"environment": 0, "lifestyle": 1, "other": 2}
+    order = {"environment": 0, "lifestyle": 1, "lifestyle_FileS3_input": 2, "other": 3}
     rows.sort(key=lambda x: (order[x["task"]], x["model"] != "llama3.2:3b", x["model"], x["prompt_config"],
                              float(x["temperature"] or 0), str(x["structured"]), x["seed"], x["repeat"]))
     fields = list(dict.fromkeys(f for row in rows for f in row))

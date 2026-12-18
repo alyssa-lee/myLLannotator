@@ -1,8 +1,14 @@
-"""Overall agreement with the Maddamsetti et al. 2024 labels, per annotator, with 95% Wilson intervals.
+"""Overall agreement with the Maddamsetti et al. 2024 labels, per annotator, with 95% Wilson intervals,
+on the genomes that passed the quality control of Maddamsetti et al. 2024 (data/qc-passed-genomes.csv).
+Also writes the supplementary table paper/results/TableS-agreement-with-Maddamsetti2024.csv: for each
+annotation, the number and percentage of genomes whose label agrees with Maddamsetti et al. 2024, over all
+QC-passed genomes (NA counted as a category) and over the genomes that Maddamsetti et al. 2024 does not
+label NA (the reference is treated as the truth, so an annotation's NA for such a genome is a disagreement),
+with 95% Wilson intervals. A genome without a valid answer (NoAnnotation) counts as a disagreement in both.
 Run from the repository root: python paper/plot_overall_agreement.py"""
 import csv, os, sys
 sys.path.insert(0, "paper")
-from evaluate import wilson_ci
+from evaluate import QC_GENOMES, restrict, wilson_ci
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -10,6 +16,7 @@ import matplotlib.pyplot as plt
 RUNS = "paper/results/runs"
 D = "paper/results/confidence_maddamsetti2024"
 ref = {r["Annotation_Accession"]: r["Annotation"] for r in csv.DictReader(open("data/maddamsetti2024-reference-labels.csv", newline=""))}
+ref = restrict(ref, QC_GENOMES)
 annotators = [("Claude\nkeyword script", "paper/results/claude_annotations/gbk-annotation-table-labeled-environment-category-claude-2026-12-10.csv"),
               ("mistral:7b", f"{RUNS}/mistral_7b_temp0_seed1_rep1.csv"),
               ("gemma3:4b", f"{RUNS}/gemma3_4b_temp0_seed1_rep1.csv"),
@@ -18,6 +25,7 @@ SURFACE, TEXT, TEXT2, MUTED, GRID, AXIS = "#fcfcfb", "#0b0b0b", "#52514e", "#898
 SCRIPT, LLM = "#898781", "#2a78d6"   # neutral gray for Claude, blue for the local LLMs
 
 rows = []
+table = []
 for name, path in annotators:
     lab = {r["Annotation_Accession"]: r["Annotation"] for r in csv.DictReader(open(path, newline=""))}
     keys = [k for k in ref if k in lab]
@@ -25,6 +33,24 @@ for name, path in annotators:
     lo, hi = wilson_ci(k, len(keys))
     rows.append((name, k / len(keys), lo, hi, len(keys)))
     print(f"{name.replace(chr(10), ' '):32} {k/len(keys):.3f} ({lo:.3f}-{hi:.3f}) n={len(keys)}")
+    ## the same, over the genomes that Maddamsetti et al. 2024 does not label NA
+    keys_ex = [x for x in keys if ref[x] != "NA"]
+    k_ex = sum(lab[x] == ref[x] for x in keys_ex)
+    lo_ex, hi_ex = wilson_ci(k_ex, len(keys_ex))
+    table.append({"annotation": name.replace("\n", " "),
+                  "genomes": len(keys), "genomes_agreeing": k, "percent_agreeing": f"{100 * k / len(keys):.1f}",
+                  "percent_ci_low": f"{100 * lo:.1f}", "percent_ci_high": f"{100 * hi:.1f}",
+                  "genomes_excluding_NA": len(keys_ex), "genomes_agreeing_excluding_NA": k_ex,
+                  "percent_agreeing_excluding_NA": f"{100 * k_ex / len(keys_ex):.1f}",
+                  "percent_excluding_NA_ci_low": f"{100 * lo_ex:.1f}", "percent_excluding_NA_ci_high": f"{100 * hi_ex:.1f}"})
+
+## supplementary table, listed in the order of the figure
+table_path = "paper/results/TableS-agreement-with-Maddamsetti2024.csv"
+with open(table_path, "w", newline="") as f:
+    w = csv.DictWriter(f, fieldnames=list(table[0]))
+    w.writeheader()
+    w.writerows(table)
+print(f"Table written to {table_path}")
 
 plt.rcParams.update({"font.family": "sans-serif", "font.size": 9, "axes.edgecolor": AXIS,
                      "axes.labelcolor": TEXT2, "xtick.labelcolor": TEXT2, "ytick.labelcolor": TEXT2,

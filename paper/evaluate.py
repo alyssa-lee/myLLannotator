@@ -66,6 +66,18 @@ def read_labels(path, key, label_col):
     return rows, fields
 
 
+QC_GENOMES = "data/qc-passed-genomes.csv"   # made by paper/make_qc_genome_list.py
+
+
+def restrict(rows, genomes_path, key="Annotation_Accession"):
+    """Keep only the rows whose key is listed in genomes_path (all rows if it is empty)."""
+    if not genomes_path:
+        return rows
+    with open(genomes_path, newline="") as f:
+        keep = {r[key] for r in csv.DictReader(f)}
+    return {k: v for k, v in rows.items() if k in keep}
+
+
 def run_name(path):
     name = os.path.basename(path)
     return name[:-4] if name.endswith(".csv") else name
@@ -190,7 +202,9 @@ def evaluate_run(name, keys, ref_rows, run_rows, args):
     ref_na = sum(r == na for r in ref)
     pred_na = sum(p == na for p in pred)
     both_na = sum(r == na and p == na for r, p in zip(ref, pred))
-    excl = [(r, p) for r, p in zip(ref, pred) if r != na and p != na]
+    ## samples the reference labels with a category (the reference is treated as
+    ## the truth, so the model's NA for such a sample counts as a disagreement)
+    excl = [(r, p) for r, p in zip(ref, pred) if r != na]
 
     statuses = [run_rows[k].get("Status", "") for k in keys]
     attempts = [to_float(run_rows[k].get("Attempts")) for k in keys]
@@ -259,7 +273,7 @@ def print_run(res, top):
     print(f"  valid answers: {s['n_valid']}   NoAnnotation: {s['n_no_annotation']}   "
           f"mean attempts: {fmt(s['mean_attempts'])}   samples needing >1 attempt: {s['n_more_than_one_attempt']}")
     print(f"  accuracy:   {fmt(s['accuracy'])}  (95% CI {fmt(s['accuracy_ci_low'])}-{fmt(s['accuracy_ci_high'])})")
-    print(f"  accuracy excluding samples where either says NA: {fmt(s['accuracy_excluding_NA'])}  (n = {s['n_excluding_NA']})")
+    print(f"  accuracy on samples the reference does not label NA: {fmt(s['accuracy_excluding_NA'])}  (n = {s['n_excluding_NA']})")
     kci = "" if math.isnan(s["kappa_ci_low"]) else f"  (95% bootstrap CI {fmt(s['kappa_ci_low'])}-{fmt(s['kappa_ci_high'])})"
     print(f"  Cohen's kappa: {fmt(s['cohen_kappa'])}{kci}")
     bci = "" if math.isnan(s["balanced_accuracy_ci_low"]) else f"  (95% bootstrap CI {fmt(s['balanced_accuracy_ci_low'])}-{fmt(s['balanced_accuracy_ci_high'])})"
@@ -308,9 +322,11 @@ def main():
     p.add_argument("--bootstrap", type=int, default=1000, help="bootstrap resamples for the kappa CI; 0 to skip (default: 1000)")
     p.add_argument("--top", type=int, default=10, help="how many of the most common mismatches to print (default: 10)")
     p.add_argument("--out-dir", help="also write the results as CSV tables to this directory")
+    p.add_argument("--genomes", default=QC_GENOMES, help="only use the genomes listed in this CSV (Annotation_Accession column); empty string for all (default: %(default)s)")
     args = p.parse_args()
 
     ref_rows, _ = read_labels(args.reference, args.key, args.ref_label)
+    ref_rows = restrict(ref_rows, args.genomes, args.key)
     runs = {}
     run_fields = {}
     for path in args.runs:
